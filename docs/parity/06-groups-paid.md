@@ -296,7 +296,7 @@
 | Написать каналу (читатель) | window/window_peer_menu.cpp:1102, history/history_widget.cpp:3171 | groups/letters.rs:108, chats/chat_menu.rs:164 | есть | – | – | редкое |
 | Диалоги с читателями для админа канала | history/view/history_view_chat_section.cpp:1617, history/view/history_view_subsection_tabs.cpp:1 | groups/letters.rs:116, groups/letters.rs:162 | частично | окно со списком вместо вкладок сбоку; нет блокировки автора (window/window_peer_menu.cpp:1041), отметки непрочитанным, удаления диалога | M | редкое |
 | Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | suggest/sheet.rs:142, :372, suggest/mod.rs:373 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
-| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | suggest/sheet.rs:267, :312, suggest/mod.rs:417, :533 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | suggest/sheet.rs:267, :312, suggest/mod.rs:417, :534 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 | Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | suggest/said.rs:24, suggest/view.rs:28 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 
 ## Реклама и партнёрские программы

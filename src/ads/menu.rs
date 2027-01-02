@@ -96,7 +96,8 @@ impl Rustgram {
         }
         let mut items = Vec::new();
         if !payer.is_empty() {
-            let item = menu_item("ad-who", "menu_channel", t("lng_sponsored_info_menu"), scale);
+            let label = t("lng_sponsored_info_menu");
+            let item = menu_item("ad-who", "menu_channel", label, scale);
             items.push(menu_more(item, scale, cx, |this, _| {
                 if let Some(menu) = &mut this.ads.menu {
                     menu.told = true;
@@ -105,19 +106,22 @@ impl Rustgram {
         }
         if reported {
             if menu.about {
-                let item = menu_item("ad-about", "menu_info", t("lng_sponsored_menu_revenued_about"), scale);
+                let label = t("lng_sponsored_menu_revenued_about");
+                let item = menu_item("ad-about", "menu_info", label, scale);
                 items.push(item.on_click(cx.listener(move |this, _, window, cx| {
                     this.ads.menu = None;
                     this.ad_about(which, payer.clone(), true, window, cx);
                 })));
             }
-            let item = menu_item("ad-report", "menu_block", t("lng_sponsored_menu_revenued_report"), scale);
+            let label = t("lng_sponsored_menu_revenued_report");
+            let item = menu_item("ad-report", "menu_block", label, scale);
             items.push(item.on_click(cx.listener(move |this, _, window, cx| {
                 this.ads.menu = None;
                 this.report_ad(which, String::new(), window, cx);
             })));
         }
-        let hide = menu_item("ad-hide", "menu_cancel", t("lng_sponsored_hide_ads"), scale);
+        let label = t("lng_sponsored_hide_ads");
+        let hide = menu_item("ad-hide", "menu_cancel", label, scale);
         items.push(hide.on_click(cx.listener(move |this, _, _, cx| this.ad_hide(which, cx))));
         Some(popup(at, items, close))
     }

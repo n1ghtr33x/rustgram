@@ -491,9 +491,12 @@ impl Rustgram {
             && found.media.as_ref().is_none_or(|media| {
                 !matches!(media.kind, model::MediaKind::Sticker | model::MediaKind::Circle)
             });
-        let text = menu_item("suggest-text", "menu_edit", t("lng_suggest_menu_edit_message"), scale);
-        let price = menu_item("suggest-price", "menu_earn", t("lng_suggest_menu_edit_price"), scale);
-        let time = menu_item("suggest-moment", "menu_reschedule", t("lng_suggest_menu_edit_time"), scale);
+        let label = t("lng_suggest_menu_edit_message");
+        let text = menu_item("suggest-text", "menu_edit", label, scale);
+        let label = t("lng_suggest_menu_edit_price");
+        let price = menu_item("suggest-price", "menu_earn", label, scale);
+        let label = t("lng_suggest_menu_edit_time");
+        let time = menu_item("suggest-moment", "menu_reschedule", label, scale);
         let mut items = Vec::new();
         if words {
             items.push(text.on_click(cx.listener(move |this, _, window, cx| this.suggest_rewrite(chat, message, window, cx))));
