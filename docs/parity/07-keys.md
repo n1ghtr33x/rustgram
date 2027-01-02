@@ -353,7 +353,7 @@
 | Свайп вправо | Назад из чата или раздела | чат, разделы | history/history_inner_widget.cpp:669-760; history/history_view_swipe_back_session.cpp:18-60; history/view/history_view_chat_section.cpp:1967-2069 | chats/swipe.rs:75 | есть | на настоящем тачпаде не проверено | – |
 | Ctrl+клик по ссылке | Открыть без подтверждения | чат | core/click_handler_types.cpp:498, 550 | messages/interact.rs:112 | есть | – | – |
 | Средняя кнопка по ссылке | Открыть ссылку, как левой | чат | core/click_handler_types.cpp:750, 779, 820, 835 | messages/rich.rs:844 | есть | в чате среднюю кнопку берёт автопрокрутка, как в эталоне; ссылка по ней открывается вне чата | – |
-| Ctrl+клик по «Ответить» в меню | Ответить в другом чате | меню сообщения | history/view/history_view_context_menu.cpp:853-861; history/history_widget.cpp:11140-11148 | ui/message_menu.rs:223; messages/passing.rs:36 | есть | в другой чат уходит только текстовый ответ | – |
+| Ctrl+клик по «Ответить» в меню | Ответить в другом чате | меню сообщения | history/view/history_view_context_menu.cpp:853-861; history/history_widget.cpp:11140-11148 | ui/message_menu.rs:223; messages/passing.rs:36 | есть | – | – |
 | Ctrl+клик по кнопке «вниз» | Сразу к непрочитанным, минуя возврат к ответу | чат | history/view/history_view_corner_buttons.cpp:307-313 | messages/history.rs:826-831, 904-907 | есть | | – |
 | Ctrl+клик по «via @bot» | Профиль бота вместо вставки имени | чат | history/history_item_components.cpp:139-143 | ui/bubble.rs | есть | – | – |
 | Ctrl+клик по кнопке «поделиться» у поста | Сразу в «Избранное» | канал | history/view/history_view_message.cpp:6378-6379 | messages/side.rs:134, :151 | есть | – | – |

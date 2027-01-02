@@ -50,7 +50,7 @@ impl Rustgram {
         }) {
             return;
         }
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
         } else {
@@ -106,6 +106,8 @@ impl Rustgram {
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
         if self.story.is_some() {
+            // Nobody pays for an answer to a story, nor does the next photo cost it.
+            self.stars.price = 0;
             return self.story_files(photos, (as_files, veil), caption, cx);
         }
         let Some(id) = self.selected.filter(|_| !photos.is_empty()) else { return };
@@ -153,11 +155,18 @@ impl Rustgram {
         if self.can_write() {
             self.cancel_edit(cx);
             self.reply_to = Some(message);
+            // Nor does the answer of the draft come later in its place.
+            self.drafts.reply = 0;
             self.quoted = None;
             self.passing_away_take();
             window.focus(&self.composer.focus_handle(cx), cx);
             cx.notify();
         }
+    }
+
+    /// What is answered by something that is sent now. Under an edit it waits on.
+    pub fn take_reply(&mut self) -> Option<Message> {
+        self.reply_to.take_if(|_| self.editing.is_none())
     }
 
     pub fn start_edit(
@@ -168,7 +177,6 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         self.cancel_edit(cx);
-        self.reply_to = None;
         self.draft = self.composer.read(cx).written();
         self.composer.update(cx, |input, cx| input.put(text, cx));
         self.editing = Some(message);

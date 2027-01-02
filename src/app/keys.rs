@@ -796,6 +796,8 @@ impl Boxed {
 struct Stashed {
     text: Written,
     reply: Option<Message>,
+    /// The number of that message as long as it is not here yet
+    asked: i64,
     quoted: Option<Quoted>,
     /// The same as in `Passing`
     away: Option<(i64, Message)>,
@@ -805,7 +807,7 @@ struct Stashed {
 
 impl Stashed {
     fn is_empty(&self) -> bool {
-        let answers = self.reply.is_some() || self.away.is_some();
+        let answers = self.reply.is_some() || self.asked != 0 || self.away.is_some();
         self.text.text.is_empty() && !answers && self.passed.is_none() && self.files.is_none()
     }
 }
@@ -1676,7 +1678,8 @@ impl Rustgram {
     fn stash_now(&mut self, text: Written, files: Option<Boxed>) -> Stashed {
         let reply = self.reply_to.take();
         let quoted = reply.as_ref().and_then(|message| self.take_quoted(message.id));
-        Stashed { text, reply, quoted, away: self.passing_away_take(), passed: self.passing_take(), files }
+        let (asked, away) = (take(&mut self.drafts.reply), self.passing_away_take());
+        Stashed { text, reply, asked, quoted, away, passed: self.passing_take(), files }
     }
 
     fn stash_take(&self, place: (u32, i64, i64), cx: &mut App) -> Option<Stashed> {
@@ -1687,7 +1690,10 @@ impl Rustgram {
     }
 
     fn stash_put(&mut self, kept: Stashed, window: &mut Window, cx: &mut Context<Self>) {
-        (self.reply_to, self.quoted) = (kept.reply, kept.quoted);
+        (self.reply_to, self.quoted, self.drafts.reply) = (kept.reply, kept.quoted, 0);
+        if kept.asked != 0 {
+            self.restore_reply(kept.asked, cx);
+        }
         if let Some(key) = self.passing_key() {
             self.passing.away.extend(kept.away.map(|away| (key, away)));
             self.passing.waiting.extend(kept.passed.map(|passed| (key, passed)));

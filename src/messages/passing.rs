@@ -11,6 +11,7 @@ use crate::{
     kit::theme::c,
     messages::forward::{Parcel, finding},
     messages::later::How,
+    messages::quotes::Replied,
     messages::thumb,
     telegram::model::{self, ALL, Message},
     telegram::td::fill,
@@ -33,10 +34,7 @@ pub struct Waiting {
 pub struct Passing {
     /// By chat and topic or post, like the texts of `chats/drafts.rs`
     pub waiting: HashMap<(i64, i64), Waiting>,
-    /// Messages of other chats that the next text answers, with their chats
-    /// ponytail: only a text answers them; a photo or a sticker leaves the
-    /// answer waiting, because `telegram/td/sending.rs` knows only messages
-    /// of the chat itself.
+    /// Messages of other chats that the next message answers, with their chats
     pub away: HashMap<(i64, i64), (i64, Message)>,
     /// Whether the box asks where to answer, and passes nothing on
     pub answers: bool,
@@ -196,6 +194,17 @@ impl Rustgram {
 
     pub fn passing_away_take(&mut self) -> Option<(i64, Message)> {
         self.passing_key().and_then(|key| self.passing.away.remove(&key))
+    }
+
+    /// What is sent to the chat answers `answered`, or what waits here for that.
+    /// Under an edit it waits on.
+    pub fn replied(&mut self, chat: i64, answered: Option<i64>) -> Option<Replied> {
+        let free = self.selected == Some(chat) && self.reply_to.is_none() && self.editing.is_none();
+        match answered {
+            Some(id) => Some(Replied::Here(id, self.take_quoted(id))),
+            None if free => self.passing_away_take().map(Box::new).map(Replied::Away),
+            None => None,
+        }
     }
 
     /// Telegram did not take them: they wait again, unless others do by now.

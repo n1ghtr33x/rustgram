@@ -614,6 +614,9 @@ impl Rustgram {
         if let Some(waiting) = self.passing.waiting.remove(&(chat, root)) {
             self.passing.waiting.insert((chat, id as i64), waiting);
         }
+        if let Some(away) = self.passing.away.remove(&(chat, root)) {
+            self.passing.away.insert((chat, id as i64), away);
+        }
         self.thread = Some(topic_thread(chat, id, true));
         self.composer.update(cx, |input, cx| input.put(&text, cx));
         // It is the same section as before, so nothing slides.

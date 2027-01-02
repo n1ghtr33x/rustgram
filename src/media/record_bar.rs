@@ -23,6 +23,8 @@ use crate::{
     media::record_lock::{self, lock},
     media::record_trim::{self, strip},
     media::voice,
+    messages::quotes::Replied,
+    telegram::requests::thread_of,
     messages::later::How,
     telegram::model::{Card, CardKind, ChatKind, Clip, Media, MediaKind, Message, duration},
     ui::{Rustgram, Thread},
@@ -584,13 +586,21 @@ impl Rustgram {
         let mut current = self.drop_recording(current, cx);
         current.recorder.finish(cut);
         let (reply_to, topic) = (self.reply_to.take(), self.topic(chat));
+        let replied = match self.td {
+            Some(_) => self.replied(chat, reply_to.as_ref().map(|message| message.id)),
+            None => reply_to.as_ref().map(|message| Replied::Here(message.id, None)),
+        };
+        let root = thread_of(&topic);
         cx.spawn(async move |this, cx| {
             let result = loop {
                 if let (_, Some(result)) = current.recorder.poll() {
                     break result;
                 }
                 if let Some(error) = current.recorder.trouble.take() {
-                    let _ = this.update(cx, |this, cx| this.recording_back(current, reply_to, &error, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.answer_back(chat, root, replied, cx);
+                        this.recording_back(current, &error, cx)
+                    });
                     return;
                 }
                 cx.background_executor().timer(Duration::from_millis(16)).await;
@@ -598,13 +608,17 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 let recording = match result {
                     Ok(Some(recording)) => recording,
-                    Ok(None) => return,
-                    Err(error) => return this.recording_failed(&error, cx),
+                    // Nothing goes, so what it was to answer is chosen still.
+                    Ok(None) => return this.answer_back(chat, root, replied, cx),
+                    Err(error) => {
+                        this.answer_back(chat, root, replied, cx);
+                        return this.recording_failed(&error, cx);
+                    }
                 };
                 let Current { how, once, thread, .. } = current;
                 let before = std::mem::replace(&mut this.how, how);
                 if this.td.is_some() {
-                    this.post_recording(chat, recording, topic, reply_to.map(|m| m.id), once, cx);
+                    this.post_recording(chat, recording, topic, replied, once, cx);
                 } else {
                     // It belongs where it was recorded.
                     let shown = std::mem::replace(&mut this.thread, thread);
@@ -623,7 +637,6 @@ impl Rustgram {
     fn recording_back(
         &mut self,
         old: Current,
-        reply_to: Option<Message>,
         error: &anyhow::Error,
         cx: &mut Context<Self>,
     ) {
@@ -633,7 +646,6 @@ impl Rustgram {
         if !here || self.recordings.current.is_some() {
             return;
         }
-        self.reply_to = self.reply_to.take().or(reply_to);
         self.recordings.number += 1;
         let (how, once) = (old.how, old.once);
         let back = Current::new(old.recorder, (old.chat, old.thread), true, old.focus);

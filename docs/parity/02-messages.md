@@ -194,7 +194,7 @@
 | Ctrl+↑ и Ctrl+↓ выбирают сообщение для ответа | history/history_widget.cpp:9965 | app/keys.rs:75 | есть | – | – | вид |
 | Цитата части сообщения в ответе | history/view/controls/history_view_draft_options.cpp:1464 | messages/quotes.rs:26, messages/quotes.rs:59 | есть | – | – | повседневное |
 | Окно настроек ответа: обновить цитату, показать в чате, «не отвечать» | history/view/controls/history_view_draft_options.cpp:1780, :1150, :1162 | — | нет | клик по панели ответа ничего не открывает | M | редкое |
-| Ответить в другом чате | history/view/controls/history_view_draft_options.cpp:1139 | messages/passing.rs:167; messages/long.rs:135 | частично | открывается по Ctrl+«Ответить» и свайпом там, где писать нельзя; в другой чат уходит только текстовый ответ, без цитаты, фото и стикеров; окна настроек ответа нет | M | редкое |
+| Ответить в другом чате | history/view/controls/history_view_draft_options.cpp:1139 | messages/passing.rs:167; messages/quotes.rs:18 | частично | открывается по Ctrl+«Ответить» и свайпом там, где писать нельзя; отвечает любое сообщение, но без выбранной цитаты; окна настроек ответа нет | M | редкое |
 | Свайп по сообщению для ответа (тачпад, сенсорный экран) | history/history_inner_widget.cpp:566 | chats/swipe.rs:424, chats/swipe.rs:435 | есть | на настоящем тачпаде не проверено | – | редкое |
 | Ответ рисунком поверх фото | history/view/history_view_draw_to_reply.cpp:22 | — | нет | нужен редактор изображений | L | редкое |
 

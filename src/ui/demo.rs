@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     media::attach::Attachment,
+    messages::quotes::Replied,
     stickers::footer::Part,
     kit::boxes::Dialog,
     app::layout::Layout,
@@ -542,6 +543,8 @@ impl Rustgram {
         reply_to: Option<Message>,
     ) {
         let text = text.into();
+        let away = |replied| if let Replied::Away(away) = replied { Some(away.1) } else { None };
+        let reply_to = reply_to.or_else(|| self.replied(id, None).and_then(away));
         let reply = reply_to.map(|message| self.quote_in_demo(&message));
         let thread = self.thread.as_ref().filter(|t| t.chat == id).map_or(0, |t| t.root);
         let Some(chat) = self.chat_mut(id) else { return };

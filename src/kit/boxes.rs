@@ -640,9 +640,10 @@ impl Rustgram {
         if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
             self.making_closed(page, window, cx);
         }
-        // Nobody was chosen, so nobody gets what was to be passed on.
+        // Nobody was chosen, so nobody gets what was to be passed on or answered.
         if let Some(Dialog::Talks { chat }) = &closed {
             self.passing.waiting.remove(&(*chat, 0));
+            self.passing.away.remove(&(*chat, 0));
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
             keep.back(cx);
