@@ -37,10 +37,13 @@ pub struct Terms {
     stars: (i64, i64),
     cents: (i64, i64),
     shares: (i64, i64),
+    /// Cents for a thousand stars, and dollars for a million Toncoins
+    rates: (i64, i64),
 }
 
 /// Where Telegram does not tell: the defaults of main_app_config.cpp
-const USUAL: Terms = Terms { stars: (125, 35_000), cents: (25, 100_000_000), shares: (800, 800) };
+/// and, for the rates, of OptionManager of TDLib
+const USUAL: Terms = Terms { stars: (125, 35_000), cents: (25, 100_000_000), shares: (800, 800), rates: (1_410, 3_000_000) };
 
 /// For how long an offer can last, in hours
 const SPANS: [i32; 6] = [6, 12, 24, 36, 48, 72];
@@ -79,22 +82,55 @@ impl Terms {
             ),
             shares: (
                 number("gift_resale_star_earnings_per_mille", USUAL.shares.0).await,
-                number("gift_resale_ton_earnings_per_mille", USUAL.shares.1).await,
+                number("gift_resale_toncoin_earnings_per_mille", USUAL.shares.1).await,
+            ),
+            // starsSellRate and currencySellRate
+            rates: (
+                number("usd_to_thousand_star_rate", USUAL.rates.0).await,
+                number("million_toncoin_to_usd_rate", USUAL.rates.1).await,
             ),
         }
     }
 
-    /// What is left of a sum when Telegram has taken its part
+    /// What is left of a sum when Telegram has taken its part: whole stars, or
+    /// billionths of a Toncoin
+    fn left(&self, sum: Sum) -> i64 {
+        let left = match sum {
+            Sum::Free => 0,
+            Sum::Stars(count) => i128::from(count.max(0)) * i128::from(self.shares.0.max(0)) / 1000,
+            // A hundredth of a Toncoin is ten millions of its billionths.
+            Sum::Ton(count) => i128::from(count.max(0)) * 10_000 * i128::from(self.shares.1.max(0)),
+        };
+        i64::try_from(left).unwrap_or(i64::MAX)
+    }
+
     pub fn kept(&self, sum: Sum) -> String {
         match sum {
             Sum::Free => String::new(),
-            Sum::Stars(count) => format!("{} {STAR}", grouped((count.max(0) as u128 * self.shares.0.max(0) as u128) / 1000)),
-            // A hundredth of a Toncoin is ten millions of its billionths.
-            Sum::Ton(count) => {
-                let nanos = i128::from(count.max(0)) * 10_000 * i128::from(self.shares.1.max(0));
-                format!("{} {GEM}", Amount::nanos(i64::try_from(nanos).unwrap_or(i64::MAX)).text())
-            }
+            Sum::Stars(_) => format!("{} {STAR}", grouped(self.left(sum) as u128)),
+            Sum::Ton(_) => format!("{} {GEM}", Amount::nanos(self.left(sum)).text()),
         }
+    }
+
+    /// By how many percent what is left of a sum is worth more than `cents`,
+    /// and whether that is far too little: ShowGiftSaleAcceptBox. Nothing for
+    /// less than one percent, and where Telegram does not know what the gift
+    /// is worth.
+    fn against(&self, sum: Sum, cents: i64) -> Option<(i128, bool)> {
+        // Both are multiplied by `unit`, so nothing is rounded here.
+        let (rate, unit) = match sum {
+            Sum::Free => return None,
+            Sum::Stars(_) => (self.rates.0, 1_000),
+            Sum::Ton(_) => (self.rates.1, 10_000_000_000_000),
+        };
+        let worth = i128::from(cents) * unit;
+        let offered = i128::from(self.left(sum)) * i128::from(rate.min(1_000_000_000));
+        let more = (offered - worth) * 100;
+        if worth <= 0 || rate <= 0 || more.abs() < worth {
+            return None;
+        }
+        let percent = (more.abs() * 2 + worth) / (worth * 2);
+        Some((if more < 0 { -percent } else { percent }, more <= -10 * worth))
     }
 
     /// What is wrong with a sum
@@ -172,6 +208,48 @@ pub fn offer(told: &types::MessageUpgradedGiftPurchaseOffer, out: bool, now: i64
     }
 }
 
+/// Why an offer cannot be answered any more, if it cannot. `found` is what the
+/// message has now, and `shown` is what the box has asked about.
+pub fn over(found: Option<&MessageContent>, shown: &types::MessageUpgradedGiftPurchaseOffer, now: i64) -> Option<String> {
+    match found {
+        Some(MessageContent::MessageUpgradedGiftPurchaseOffer(told))
+            if (told.gift.id, &told.price, told.expiration_date) == (shown.gift.id, &shown.price, shown.expiration_date) =>
+        {
+            let (words, may) = offer(told, false, now);
+            (!may).then_some(words)
+        }
+        _ => Some(t("own_star_stale").into()),
+    }
+}
+
+/// ShowBuyResaleGiftBox: before a gift of the market is bought, for `user` or,
+/// without a name, for oneself
+pub fn ask_buy(gift: &types::UpgradedGift, price: Sum, to: i64, user: Option<&str>) -> Ask {
+    let (called, cost) = (name(gift), price.text().unwrap_or_default());
+    let parts = [("name", format!("**{called}**")), ("user", format!("**{}**", user.unwrap_or_default())), ("price", cost.clone())];
+    let parts = parts.each_ref().map(|(key, value)| (*key, value.as_str()));
+    let done = match user {
+        None => tf("lng_gift_sent_resale_done_self", &[("gift", &called)]),
+        Some(user) => tf("lng_gift_sent_resale_done", &[("user", user)]),
+    };
+    Ask {
+        face: if user.is_some() { to } else { 0 },
+        title: tf("lng_gift_buy_resale_button", &[("cost", &cost)]),
+        words: tf(if user.is_some() { "lng_gift_buy_resale_confirm" } else { "lng_gift_buy_resale_confirm_self" }, &parts),
+        button: tf("lng_gift_buy_resale_button", &[("cost", &cost)]),
+        price,
+        act: Act::Buy { gift: Box::new(gift.clone()), to },
+        done: format!("{}\n{done}", t("lng_gift_sent_title")),
+        note: None,
+    }
+}
+
+/// What the button of an offer says: the stars for the message go with it
+fn offered(sum: Sum, fee: i64) -> String {
+    let all = if let Sum::Stars(count) = sum { Sum::Stars(count.saturating_add(fee)) } else { sum };
+    tf("lng_payments_pay_amount", &[("amount", &all.text().unwrap_or_default())])
+}
+
 impl Rustgram {
     /// Reads what Telegram takes from a sale, and then does something with it.
     fn gift_with_terms(
@@ -181,8 +259,8 @@ impl Rustgram {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Terms, i64, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let Some(client) = self.client() else { return then(self, USUAL, 0, window, cx) };
         let person = owner > 0 && owner != self.me;
+        let Some(client) = self.client() else { return then(self, USUAL, if person { 10 } else { 0 }, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
             let terms = Terms::read(client).await;
             let fee = match person {
@@ -242,6 +320,7 @@ impl Rustgram {
             price,
             act: Act::Transfer { id: gift.received_gift_id.clone(), to },
             done: format!("{}\n{about}", t("lng_gift_transferred_title")),
+            note: None,
         };
         self.gift_ask(ask, window, cx);
     }
@@ -252,23 +331,8 @@ impl Rustgram {
     pub(super) fn gift_buy(&mut self, view: &View, window: &mut Window, cx: &mut Context<Self>) {
         let Some((gift, price)) = unique(&view.gift).and_then(|gift| Some((gift, resale(gift)?))) else { return };
         let to = if view.to == 0 { self.me } else { view.to };
-        let (called, user, cost) = (name(gift), self.gift_peer_name(to), price.text().unwrap_or_default());
-        let own = to == self.me;
-        let parts = [("name", format!("**{called}**")), ("user", format!("**{user}**")), ("price", cost.clone())];
-        let parts = parts.each_ref().map(|(key, value)| (*key, value.as_str()));
-        let done = match own {
-            true => tf("lng_gift_sent_resale_done_self", &[("gift", &called)]),
-            false => tf("lng_gift_sent_resale_done", &[("user", &user)]),
-        };
-        let ask = Ask {
-            face: if own { 0 } else { to },
-            title: tf("lng_gift_buy_resale_button", &[("cost", &cost)]),
-            words: tf(if own { "lng_gift_buy_resale_confirm_self" } else { "lng_gift_buy_resale_confirm" }, &parts),
-            button: tf("lng_gift_buy_resale_button", &[("cost", &cost)]),
-            price,
-            act: Act::Buy { name: gift.name.clone(), to },
-            done: format!("{}\n{done}", t("lng_gift_sent_title")),
-        };
+        let user = (to != self.me).then(|| self.gift_peer_name(to));
+        let ask = ask_buy(gift, price, to, user.as_deref());
         self.gift_ask(ask, window, cx);
     }
 
@@ -285,6 +349,7 @@ impl Rustgram {
             price: Sum::Free,
             act: Act::Theme { gift: Box::new(gift), chat },
             done: String::new(),
+            note: None,
         };
         match used == 0 || used == chat {
             true => self.gift_do(serial, ask, window, cx),
@@ -327,8 +392,7 @@ impl Rustgram {
             let again = page.gift.resale_parameters.is_some();
             let done = tf(if again { "lng_gift_sell_updated" } else { "lng_gift_sell_toast" }, &[("name", &called)]);
             let act = Act::Price { id: page.id, price: sum };
-            let ask = Ask { face: 0, title: String::new(), words: String::new(), button: String::new(), price: Sum::Free, act, done };
-            return self.gift_do(serial, ask, window, cx);
+            return self.gift_do(serial, Ask::shown(Sum::Free, act, done), window, cx);
         }
         // ShowOfferConfirmBox: what goes, and for how long
         let user = self.gift_peer_name(page.owner);
@@ -343,10 +407,11 @@ impl Rustgram {
             face: page.owner,
             title: t("lng_gift_offer_confirm_title").into(),
             words,
-            button: tf("lng_suggest_options_offer", &[("amount", &cost)]),
+            button: offered(sum, page.fee),
             price: sum,
             act: Act::Offer { name: page.gift.name.clone(), owner: page.owner, lasts: page.lasts * 3600, fee: page.fee },
             done: t("lng_gift_offer_onchain_sent_title").into(),
+            note: None,
         };
         self.gift_ask(ask, window, cx);
     }
@@ -362,6 +427,7 @@ impl Rustgram {
             price: Sum::Free,
             act: Act::Price { id: view.gift.received_gift_id.clone(), price: Sum::Free },
             done: tf("lng_gift_sell_removed", &[("name", &called)]),
+            note: None,
         };
         self.gift_ask(ask, window, cx);
     }
@@ -378,7 +444,8 @@ impl Rustgram {
         let from = self.chat(chat).map_or(chat, |chat| chat.peer);
         let (called, user) = (name(&told.gift), self.gift_peer_name(from));
         let (price, cost) = (Sum::of(&told.price), worth(&told.price));
-        let act = Act::Answer { message, accept };
+        let (title, cents) = (told.gift.title.clone(), told.gift.value_usd_amount);
+        let act = Act::Answer { chat, message, offer: Box::new(told.clone()), accept };
         if !accept {
             let ask = Ask {
                 face: 0,
@@ -388,6 +455,7 @@ impl Rustgram {
                 price: Sum::Free,
                 act,
                 done: String::new(),
+                note: None,
             };
             _ = self.gift_ask(ask, window, cx);
             return;
@@ -406,6 +474,10 @@ impl Rustgram {
                 price: Sum::Free,
                 act,
                 done: t("lng_action_gift_offer_state_accepted").into(),
+                note: terms.against(price, cents).map(|(percent, bad)| {
+                    let key = if percent < 0 { "lng_gift_offer_lower" } else { "lng_gift_offer_higher" };
+                    (tf(key, &[("percent", &format!("**{}%**", percent.abs())), ("name", &title)]), bad)
+                }),
             };
             this.gift_ask(ask, window, cx);
         });
@@ -546,20 +618,81 @@ mod tests {
         assert!(!USUAL.kept(Sum::Ton(i64::MAX)).starts_with('\u{2212}'));
     }
 
+    fn made(state: GiftPurchaseOfferState, expiration_date: i32) -> types::MessageUpgradedGiftPurchaseOffer {
+        let price = Sum::Stars(500).price().unwrap();
+        types::MessageUpgradedGiftPurchaseOffer { gift: super::super::demo::unique(7), state, price, expiration_date }
+    }
+
     #[test]
     fn an_offer_is_answered_only_while_it_lasts() {
-        let told = |state, expiration_date| types::MessageUpgradedGiftPurchaseOffer {
-            gift: super::super::demo::unique(7),
-            state,
-            price: Sum::Stars(500).price().unwrap(),
-            expiration_date,
-        };
         use GiftPurchaseOfferState::*;
-        assert!(offer(&told(Pending, 2_000), false, 1_000).1);
+        assert!(offer(&made(Pending, 2_000), false, 1_000).1);
         // Who has made it has nothing to answer.
-        assert!(!offer(&told(Pending, 2_000), true, 1_000).1);
-        assert!(!offer(&told(Pending, 1_000), false, 1_000).1);
-        assert!(!offer(&told(Accepted, 2_000), false, 1_000).1);
-        assert!(!offer(&told(Rejected, 2_000), false, 1_000).1);
+        assert!(!offer(&made(Pending, 2_000), true, 1_000).1);
+        assert!(!offer(&made(Pending, 1_000), false, 1_000).1);
+        assert!(!offer(&made(Accepted, 2_000), false, 1_000).1);
+        assert!(!offer(&made(Rejected, 2_000), false, 1_000).1);
+    }
+
+    #[test]
+    fn an_answer_goes_only_to_the_offer_that_was_shown() {
+        use GiftPurchaseOfferState::*;
+        let shown = made(Pending, 2_000);
+        let now = |told, now| over(Some(&MessageContent::MessageUpgradedGiftPurchaseOffer(told)), &shown, now);
+        assert_eq!(now(shown.clone(), 1_000), None);
+        // The time was up while the box was open, or another device was quicker.
+        assert_eq!(now(shown.clone(), 2_000).as_deref(), Some(t("lng_action_gift_offer_state_expired")));
+        assert_eq!(now(made(Accepted, 2_000), 1_000).as_deref(), Some(t("lng_action_gift_offer_state_accepted")));
+        assert_eq!(now(made(Rejected, 2_000), 1_000).as_deref(), Some(t("lng_action_gift_offer_state_rejected")));
+        // It is about another sum or another gift, or is not there at all.
+        let less = Sum::Stars(400).price().unwrap();
+        assert!(now(types::MessageUpgradedGiftPurchaseOffer { price: less, ..shown.clone() }, 1_000).is_some());
+        assert!(now(types::MessageUpgradedGiftPurchaseOffer { gift: super::super::demo::unique(8), ..shown.clone() }, 1_000).is_some());
+        assert!(over(None, &shown, 1_000).is_some());
+    }
+
+    #[test]
+    fn a_new_price_is_everywhere_and_nothing_else_changes() {
+        // The number of the gift and the name have the old price in them.
+        let gift = super::super::demo::unique(1_500);
+        let (old, new) = (Sum::Stars(1_500), Sum::Ton(250));
+        let [before, after] = [old, new].map(|price| ask_buy(&gift, price, 5, Some("Аня 1 500")));
+        let (was, now) = (old.text().unwrap(), new.text().unwrap());
+        for words in [&before.title, &before.words, &before.button] {
+            assert!(words.contains(&was), "{words}");
+        }
+        for words in [&after.title, &after.words, &after.button] {
+            assert!(words.contains(&now) && !words.contains(&was), "{words}");
+        }
+        assert!(after.words.contains(&name(&gift)) && after.words.contains("Аня 1 500"));
+        assert_eq!((after.price, &after.act), (new, &before.act));
+    }
+
+    #[test]
+    fn the_message_with_an_offer_is_paid_for_too() {
+        let ask = |price, fee| Ask::shown(price, Act::Offer { name: "SpaceCat-7".into(), owner: 5, lasts: 3_600, fee }, String::new());
+        assert_eq!(ask(Sum::Stars(500), 10).stars(), 510);
+        assert!(offered(Sum::Stars(500), 10).contains(&Sum::Stars(510).text().unwrap()));
+        // Toncoins for the gift, stars for the message
+        assert_eq!(ask(Sum::Ton(500), 10).stars(), 10);
+        assert!(offered(Sum::Ton(500), 10).contains(&Sum::Ton(500).text().unwrap()));
+        assert_eq!(ask(Sum::Stars(i64::MAX), 10).stars(), i64::MAX);
+    }
+
+    #[test]
+    fn a_price_far_below_the_usual_one_is_told() {
+        // 800 of 1000 stars are left, and they are worth 1128 cents.
+        let than = |cents| USUAL.against(Sum::Stars(1_000), cents);
+        assert_eq!(than(2_256), Some((-50, true)));
+        assert_eq!(than(1_200), Some((-6, false)));
+        assert_eq!(than(564), Some((100, false)));
+        // Less than one percent is nothing, and zero means that nobody knows.
+        assert_eq!((than(1_130), than(0), than(-5)), (None, None, None));
+        // Ten Toncoins at three dollars, of which eight are left
+        assert_eq!(USUAL.against(Sum::Ton(1_000), 2_400), None);
+        assert_eq!(USUAL.against(Sum::Ton(1_000), 3_200), Some((-25, true)));
+        // Nothing is left of one star, and no number is too large.
+        assert_eq!(USUAL.against(Sum::Stars(1), 500), Some((-100, true)));
+        assert!(USUAL.against(Sum::Ton(i64::MAX), i64::MAX).is_some());
     }
 }

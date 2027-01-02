@@ -118,15 +118,33 @@ fn offered<'a>(all: &'a [types::AvailableGift], tab: Tab, accepts: &types::Accep
     all.iter().filter(fits).collect()
 }
 
+/// What is paid for a gift in stars, with the upgrade if `rises`
+pub fn cost(gift: &types::Gift, rises: bool) -> Sum {
+    Sum::Stars(gift.star_count.saturating_add(if rises { gift.upgrade_star_count } else { 0 }))
+}
+
+/// What is told when it is sent, to somebody else if there is a name
+fn sent(cost: Sum, user: Option<&str>) -> String {
+    let title = t("lng_gift_sent_title");
+    match user {
+        Some(user) => format!("{title}\n{}", tn("lng_gift_sent_about", cost.stars(), &[("user", user)])),
+        None => title.into(),
+    }
+}
+
 impl Letter {
-    /// What is paid for it in stars, with the upgrade
     pub fn cost(&self) -> Sum {
         match &self.thing {
-            Thing::Gift(gift) => {
-                Sum::Stars(gift.star_count.saturating_add(if self.rises { gift.upgrade_star_count } else { 0 }))
-            }
+            Thing::Gift(gift) => cost(gift, self.rises),
             Thing::Premium(_) | Thing::Bid(_) => Sum::Free,
         }
+    }
+
+    /// The gift is as the shop has it now. Returns what it costs.
+    pub fn renew(&mut self, gift: types::Gift) -> Sum {
+        self.rises &= gift.upgrade_star_count > 0;
+        self.thing = Thing::Gift(Box::new(gift));
+        self.cost()
     }
 }
 
@@ -349,17 +367,9 @@ impl Rustgram {
         let name = self.gift_peer_name(letter.to);
         match letter.thing.clone() {
             Thing::Gift(gift) => {
-                let done = match letter.to == self.me {
-                    true => t("lng_gift_sent_title").to_string(),
-                    false => {
-                        let words = tn("lng_gift_sent_about", letter.cost().stars(), &[("user", &name)]);
-                        format!("{}\n{words}", t("lng_gift_sent_title"))
-                    }
-                };
+                let done = sent(letter.cost(), (letter.to != self.me).then_some(&*name));
                 let act = Act::Send { gift: gift.id, to: letter.to, text, hidden: letter.hidden, rises: letter.rises };
-                let button = letter.button(letter.to == self.me);
-                let ask = Ask { face: letter.to, title: String::new(), words: String::new(), button, price: letter.cost(), act, done };
-                self.gift_do(serial, ask, window, cx);
+                self.gift_do(serial, Ask::shown(letter.cost(), act, done), window, cx);
             }
             Thing::Premium(option) => {
                 let purpose = TelegramPaymentPurpose::PremiumGift(types::TelegramPaymentPurposePremiumGift {
@@ -377,22 +387,6 @@ impl Rustgram {
                 self.gift_bid(*auction, Some((text, letter.hidden)), window, cx);
             }
         }
-    }
-
-    /// A gift was paid for: what it was chosen in has done its work.
-    pub fn gift_sent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_box(
-            |dialog| {
-                let crate::kit::boxes::Dialog::Pay(bill) = dialog else { return false };
-                let crate::stars::sheet::Page::Gift(page) = &bill.page else { return false };
-                matches!(
-                    **page,
-                    Page::Write(_) | Page::Shop(_) | Page::To(_) | Page::Price(_) | Page::Market(_) | Page::Auction(_)
-                )
-            },
-            window,
-            cx,
-        );
     }
 
     // What the boxes look like
@@ -694,6 +688,16 @@ mod tests {
         assert_eq!(ids(Tab::All, &EVERYTHING, -7), [1, 3]);
         let plain = types::AcceptedGiftTypes { limited_gifts: false, upgraded_gifts: false, ..EVERYTHING };
         assert_eq!(ids(Tab::All, &plain, 7), [1]);
+    }
+
+    #[test]
+    fn what_is_told_has_the_sum_that_is_paid() {
+        let old = types::Gift { star_count: 1_500, upgrade_star_count: 200, ..demo::gift(1, 2, 1, None) };
+        let now = types::Gift { star_count: 2_000, ..old.clone() };
+        assert_eq!((cost(&old, false), cost(&old, true), cost(&now, true)), (Sum::Stars(1_500), Sum::Stars(1_700), Sum::Stars(2_200)));
+        let told = sent(cost(&now, true), Some("Аня"));
+        assert!(told.contains(&tn("lng_gift_sent_about", 2_200, &[("user", "Аня")])) && told != sent(cost(&old, true), Some("Аня")));
+        assert_eq!(sent(cost(&now, true), None), t("lng_gift_sent_title"));
     }
 
     #[test]

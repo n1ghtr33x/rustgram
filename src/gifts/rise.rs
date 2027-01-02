@@ -4,7 +4,7 @@
 
 use super::{
     Page,
-    deal::{Act, Ask, Sum},
+    deal::{Act, Ask, Fresh, Sum},
     look,
     tile::grid,
     view::{Cover, View, rarity},
@@ -26,7 +26,7 @@ use crate::{
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
 use std::{sync::Arc, time::Duration};
 use tdlib_rs::{
-    enums::{GiftUpgradePreview, GiftUpgradeVariants, SentGift, UpgradedGiftAttributeRarity},
+    enums::{AvailableGifts, GiftUpgradePreview, GiftUpgradeVariants, ReceivedGift, SentGift, UpgradedGiftAttributeRarity},
     functions, types,
 };
 
@@ -44,11 +44,13 @@ pub struct Rise {
     hash: String,
     /// The upgrade was paid for with the gift.
     paid: bool,
-    /// Whether the names stay on it, and nothing where there are none to keep
+    /// Whether the names stay on it, and nothing where that is not the user's
+    /// to decide
     keep: Option<bool>,
-    /// Whether words go with the names
-    words: bool,
-    own: bool,
+    /// How that is called
+    label: &'static str,
+    /// What the gift itself says of the price, until Telegram says otherwise
+    first: Option<i64>,
     looks: Option<Arc<types::GiftUpgradePreview>>,
     failed: Option<String>,
     /// The seconds since the box is open
@@ -65,12 +67,56 @@ pub struct Variants {
     tab: usize,
 }
 
-/// What an upgrade costs at this moment, and when it gets cheaper. `first` is
-/// what the gift itself has told.
-fn cost(changes: &[types::GiftUpgradePrice], first: i64, now: i64) -> (i64, Option<i64>) {
-    let past = changes.iter().filter(|change| i64::from(change.date) <= now).max_by_key(|change| change.date);
-    let next = changes.iter().filter(|change| i64::from(change.date) > now).min_by_key(|change| change.date);
-    (past.map_or(first, |change| change.star_count), next.map(|change| i64::from(change.date) - now))
+/// What an upgrade costs at this moment, and when that changes: the lowest of
+/// what the gift itself has told and of both lists, as UpgradePriceValue has
+/// it. One list goes from the highest price down in large steps, the other
+/// has the small steps that come next. A price whose time has not come is no
+/// price, unless nothing else is known.
+fn cost(looks: &types::GiftUpgradePreview, first: Option<i64>, now: i64) -> (Option<i64>, Option<i64>) {
+    let lists = [&looks.prices, &looks.next_prices];
+    let past = |list: &Vec<types::GiftUpgradePrice>| {
+        list.iter().filter(|one| i64::from(one.date) <= now).max_by_key(|one| one.date).map(|one| one.star_count)
+    };
+    let least = lists.iter().filter_map(|list| past(list)).chain(first).min();
+    let most = || looks.prices.iter().map(|one| one.star_count).max();
+    let next = lists.into_iter().flatten().map(|one| i64::from(one.date) - now).filter(|left| *left > 0).min();
+    (least.or_else(most), next)
+}
+
+/// Whether the names stay on a gift by themselves, and how that is called:
+/// addDetailsDefault of ShowUpgradeGiftBox. They do on an own one, and where whoever gave it has
+/// paid for the upgrade together with the gift and is no secret.
+fn keeps(gift: &types::ReceivedGift, me: i64) -> (bool, &'static str) {
+    let own = gift.sender_id.as_ref().is_some_and(|from| sender_id(from) == me);
+    let said = !gift.text.text.is_empty();
+    let label = match (own, said) {
+        (true, true) => "lng_gift_upgrade_add_my_comment",
+        (false, true) if !gift.is_private => "lng_gift_upgrade_add_comment",
+        (false, false) if !gift.is_private => "lng_gift_upgrade_add_sender",
+        _ => "lng_gift_upgrade_add_my",
+    };
+    let paid = gift.prepaid_upgrade_star_count > 0 && !gift.is_upgrade_separate;
+    (own || paid && !gift.is_private, label)
+}
+
+/// What an upgrade costs when Telegram does not take the price that was
+/// shown. `id` is the own gift, which says what it costs now.
+pub async fn fresh(gift: i64, id: Option<String>, client: i32) -> Option<Fresh> {
+    let GiftUpgradePreview::GiftUpgradePreview(looks) = functions::get_gift_upgrade_preview(gift, client).await.ok()?;
+    let first = match id {
+        Some(id) => match functions::get_received_gift(id, client).await.ok()? {
+            ReceivedGift::ReceivedGift(types::ReceivedGift { gift: SentGift::Regular(one), .. }) => Some(one.gift.upgrade_star_count),
+            // It is upgraded already.
+            _ => return None,
+        },
+        None => match functions::get_available_gifts(client).await {
+            Ok(AvailableGifts::AvailableGifts(shop)) => {
+                shop.gifts.iter().find(|one| one.gift.id == gift).map(|one| one.gift.upgrade_star_count)
+            }
+            Err(_) => None,
+        },
+    };
+    Some(Fresh::Looks(Box::new(looks), first))
 }
 
 /// Minutes and seconds, as on a clock
@@ -83,14 +129,15 @@ pub(super) fn clock(seconds: i64) -> String {
 }
 
 impl Rise {
-    /// The price that the box shows, and when it goes down
-    fn price(&self) -> (Sum, Option<i64>) {
+    /// The price that the box shows, and when it goes down. Nothing before
+    /// Telegram has told it.
+    fn price(&self) -> Option<(Sum, Option<i64>)> {
+        let looks = self.looks.as_ref()?;
         if self.paid {
-            return (Sum::Free, None);
+            return Some((Sum::Free, None));
         }
-        let changes = self.looks.as_ref().map_or(&[][..], |looks| &looks.next_prices);
-        let (stars, next) = cost(changes, self.kind.upgrade_star_count, self.at);
-        (Sum::Stars(stars), next)
+        let (stars, next) = cost(looks, self.first, self.at);
+        Some((Sum::Stars(stars?), next))
     }
 }
 
@@ -100,15 +147,16 @@ impl Rustgram {
     pub(super) fn gift_rise(&mut self, view: &View, window: &mut Window, cx: &mut Context<Self>) {
         let SentGift::Regular(types::SentGiftRegular { gift: kind }) = &view.gift.gift else { return };
         let gift = &view.gift;
+        let (keep, label) = keeps(gift, self.me);
         let rise = Rise {
             kind: kind.clone(),
             id: if view.mine { gift.received_gift_id.clone() } else { String::new() },
             owner: view.owner,
             hash: gift.prepaid_upgrade_hash.clone(),
             paid: view.mine && gift.prepaid_upgrade_star_count > 0,
-            keep: view.mine.then_some(false),
-            words: !gift.text.text.is_empty(),
-            own: gift.sender_id.as_ref().is_none_or(|from| sender_id(from) == self.me),
+            keep: view.mine.then_some(keep),
+            label,
+            first: Some(kind.upgrade_star_count),
             looks: None,
             failed: None,
             turn: 0,
@@ -157,24 +205,35 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Telegram wants another price: the box shows that. Returns it.
+    pub(super) fn gift_rise_anew(
+        &mut self,
+        serial: u64,
+        looks: types::GiftUpgradePreview,
+        first: Option<i64>,
+        cx: &mut Context<Self>,
+    ) -> Option<Sum> {
+        self.gift_looks(serial, Ok(looks), cx);
+        let Some(Page::Rise(rise)) = self.gift_page(serial) else { return None };
+        (rise.first, rise.at) = (first, now());
+        rise.price().map(|(price, _)| price)
+    }
+
     /// The button of that box. The price is that on it.
     pub(super) fn gift_risen(&mut self, serial: u64, rise: Rise, window: &mut Window, cx: &mut Context<Self>) {
         // Without the answer about the prices nothing says what it costs.
-        if rise.looks.is_none() {
-            return;
-        }
-        let (price, _) = rise.price();
+        let Some((price, _)) = rise.price() else { return };
+        let (gift, owner) = (rise.kind.id, rise.owner);
         let (act, done) = match rise.id.is_empty() {
-            false => (Act::Upgrade { id: rise.id, keep: rise.keep == Some(true) }, String::new()),
+            false => (Act::Upgrade { gift, owner, id: rise.id, keep: rise.keep == Some(true) }, String::new()),
             true => {
                 let name = self.gift_peer_name(rise.owner);
                 let about = if rise.owner < 0 { "lng_gift_upgrade_gifted_about_channel" } else { "lng_gift_upgrade_gifted_about" };
                 let done = format!("{}\n{}", t("lng_gift_upgrade_gifted_title"), tf(about, &[("name", &name)]));
-                (Act::Prepay { owner: rise.owner, hash: rise.hash }, done)
+                (Act::Prepay { gift, owner, hash: rise.hash }, done)
             }
         };
-        let ask = Ask { face: 0, title: String::new(), words: String::new(), button: String::new(), price, act, done };
-        self.gift_do(serial, ask, window, cx);
+        self.gift_do(serial, Ask::shown(price, act, done), window, cx);
     }
 
     /// Everything a gift can become: StarGiftPreviewBox
@@ -254,13 +313,7 @@ impl Rustgram {
             .child(emoji::text(tf("lng_gift_upgrade_view_all", &[("emoji", "🎁"), ("arrow", "\u{203a}")]).trim()))
             .on_click(cx.listener(move |this, _, window, cx| this.gift_variants(gift, window, cx)));
         let keep = rise.keep.map(|on| {
-            let words = match (rise.own, rise.words) {
-                (true, true) => "lng_gift_upgrade_add_my_comment",
-                (true, false) => "lng_gift_upgrade_add_my",
-                (false, true) => "lng_gift_upgrade_add_comment",
-                (false, false) => "lng_gift_upgrade_add_sender",
-            };
-            div().px(px(24.)).pt(px(14.)).child(checkbox("gift-keep", t(words).into(), on, pixels()).on_click(cx.listener(
+            div().px(px(24.)).pt(px(14.)).child(checkbox("gift-keep", t(rise.label).into(), on, pixels()).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.gift_turn(serial, cx, |page| {
                         if let Page::Rise(rise) = page {
@@ -270,8 +323,8 @@ impl Rustgram {
                 },
             )))
         });
-        let (price, next) = rise.price();
-        let button = match price.text() {
+        let (price, next) = rise.price().map_or((None, None), |(price, next)| (Some(price), next));
+        let button = match price.and_then(Sum::text) {
             None => t("lng_gift_upgrade_free").to_string(),
             Some(price) => tf("lng_gift_upgrade_button", &[("price", &price)]),
         };
@@ -281,7 +334,7 @@ impl Rustgram {
             _ => None,
         };
         // The button waits for the price.
-        let button = match rise.looks.is_some() {
+        let button = match price.is_some() {
             true => self.star_button(bill, button, cx),
             false if rise.failed.is_some() => div(),
             false => div().py(px(16.)).text_center().text_color(c("windowSubTextFg")).child(t("lng_contacts_loading")),
@@ -379,15 +432,57 @@ impl Rustgram {
 mod tests {
     use super::*;
 
+    fn looks(prices: &[(i32, i64)], next_prices: &[(i32, i64)]) -> types::GiftUpgradePreview {
+        let list = |all: &[(i32, i64)]| all.iter().map(|&(date, star_count)| types::GiftUpgradePrice { date, star_count }).collect();
+        types::GiftUpgradePreview { prices: list(prices), next_prices: list(next_prices), ..super::super::demo::looks() }
+    }
+
     #[test]
     fn the_price_falls_by_the_clock() {
-        let change = |date, star_count| types::GiftUpgradePrice { date, star_count };
-        let all = [change(300, 80), change(100, 100), change(200, 90)];
-        assert_eq!(cost(&all, 120, 50), (120, Some(50)));
-        assert_eq!(cost(&all, 120, 100), (100, Some(100)));
-        assert_eq!(cost(&all, 120, 250), (90, Some(50)));
-        assert_eq!(cost(&all, 120, 900), (80, None));
-        assert_eq!(cost(&[], 25, 900), (25, None));
+        let all = looks(&[(0, 120), (900, 25)], &[(300, 80), (100, 100), (200, 90)]);
+        assert_eq!(cost(&all, Some(120), 50), (Some(120), Some(50)));
+        assert_eq!(cost(&all, Some(120), 100), (Some(100), Some(100)));
+        assert_eq!(cost(&all, Some(120), 250), (Some(90), Some(50)));
+        // The large steps go on where the small ones end.
+        assert_eq!(cost(&all, Some(120), 900), (Some(25), None));
+        assert_eq!(cost(&looks(&[], &[]), Some(25), 900), (Some(25), None));
+        assert_eq!(cost(&looks(&[], &[]), None, 900), (None, None));
+    }
+
+    #[test]
+    fn an_old_price_gives_way_to_what_telegram_has_now() {
+        // A message of last week has said 500, and both lists know better.
+        let all = looks(&[(0, 500), (700, 400)], &[(800, 390), (900, 380)]);
+        assert_eq!(cost(&all, Some(500), 850).0, Some(390));
+        assert_eq!(cost(&all, Some(500), 750).0, Some(400));
+        // What is read anew after a refusal counts for itself, also when the
+        // old price was lower.
+        let old = looks(&[(0, 500)], &[]);
+        assert_eq!((cost(&old, Some(25), 50).0, cost(&old, Some(450), 50).0, cost(&old, None, 50).0), (Some(25), Some(450), Some(500)));
+    }
+
+    #[test]
+    fn the_names_stay_where_they_would_be_lost() {
+        let gift = |from: i64, text: &str, change: fn(&mut types::ReceivedGift)| {
+            let gift = SentGift::Regular(types::SentGiftRegular { gift: super::super::demo::gift(1, 2, 1, None) });
+            let mut gift = types::ReceivedGift {
+                sender_id: Some(crate::stars::sender(from, true)),
+                text: types::FormattedText { text: text.into(), entities: Vec::new() },
+                ..super::super::view::bare(gift)
+            };
+            change(&mut gift);
+            keeps(&gift, 1)
+        };
+        let paid = |gift: &mut types::ReceivedGift| gift.prepaid_upgrade_star_count = 25;
+        // One's own
+        assert_eq!(gift(1, "", |_| ()), (true, "lng_gift_upgrade_add_my"));
+        assert_eq!(gift(1, "!", |_| ()), (true, "lng_gift_upgrade_add_my_comment"));
+        // Paid for with the gift
+        assert_eq!(gift(2, "!", paid), (true, "lng_gift_upgrade_add_comment"));
+        assert_eq!(gift(2, "", |_| ()), (false, "lng_gift_upgrade_add_sender"));
+        // Paid for later, or by somebody who is hidden
+        assert!(!gift(2, "", |gift| (gift.prepaid_upgrade_star_count, gift.is_upgrade_separate) = (25, true)).0);
+        assert_eq!(gift(2, "!", |gift| (gift.prepaid_upgrade_star_count, gift.is_private) = (25, true)), (false, "lng_gift_upgrade_add_my"));
     }
 
     #[test]

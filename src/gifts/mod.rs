@@ -22,6 +22,7 @@ pub mod words;
 pub use demo::unique as demo_unique;
 
 use crate::{
+    kit::boxes::Dialog,
     stars::{
         sender_id,
         sheet::{self, Bill},
@@ -185,6 +186,25 @@ pub fn name(gift: &types::UpgradedGift) -> String {
     format!("{} #{}", gift.title, crate::stars::amount::grouped(gift.number.max(0) as u128))
 }
 
+/// The number of a box with something about gifts, if it was there before the
+/// box `serial`, or is that box
+fn under(dialog: &Dialog, serial: u64) -> Option<u64> {
+    let Dialog::Pay(bill) = dialog else { return None };
+    (matches!(bill.page, sheet::Page::Gift(_)) && bill.serial <= serial).then_some(bill.serial)
+}
+
+/// Whether a box goes away when something that has begun in `from` is done
+fn ends(dialog: &Dialog, from: &[u64], cards: bool) -> bool {
+    let Dialog::Pay(bill) = dialog else { return false };
+    let sheet::Page::Gift(page) = &bill.page else { return false };
+    from.contains(&bill.serial)
+        && match **page {
+            Page::View(_) => cards,
+            Page::Write(_) | Page::Shop(_) | Page::To(_) | Page::Price(_) | Page::Market(_) | Page::Auction(_) => true,
+            _ => false,
+        }
+}
+
 impl Rustgram {
     /// A person or a channel; the user is not “Saved Messages” here.
     fn gift_peer_name(&self, id: i64) -> String {
@@ -290,8 +310,31 @@ impl Rustgram {
         shown.chain(made).filter(|gift| gift.received_gift_id == id).for_each(change);
     }
 
-    /// Something was done with a gift: what is shown of it is not true any more.
-    fn gift_changed(&mut self, act: &deal::Act, window: &mut Window, cx: &mut Context<Self>) {
+    /// The boxes of gifts that something in the box `serial` has begun in: it
+    /// lies over them, or is one of them. Nothing when that box is closed.
+    pub fn gift_chain(&mut self, serial: u64) -> Vec<u64> {
+        let found = std::cell::RefCell::new(Vec::new());
+        self.open_box(|dialog| {
+            found.borrow_mut().extend(under(dialog, serial));
+            None::<&mut ()>
+        });
+        let here = self.star_bill(serial).is_some();
+        if here { found.into_inner() } else { Vec::new() }
+    }
+
+    /// What a gift was chosen and paid for in has done its work. `cards` tells
+    /// whether the cards of gifts have too. Boxes that were opened since then
+    /// stay.
+    pub fn gift_close(&mut self, from: &[u64], cards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        while self.open_box(|dialog| ends(dialog, from, cards).then_some(dialog)).is_some() {
+            self.close_box(|dialog| ends(dialog, from, cards), window, cx);
+        }
+    }
+
+    /// Something was done with a gift: what is shown of it is not true any
+    /// more. `from` are the boxes that it has begun in, and `here` tells
+    /// whether the last of them was open still.
+    fn gift_changed(&mut self, act: &deal::Act, from: &[u64], here: bool, window: &mut Window, cx: &mut Context<Self>) {
         use deal::Act;
         match act {
             Act::Forget { id } => self.gift_each(id, |gift| {
@@ -314,37 +357,19 @@ impl Rustgram {
                     }
                 })
             }
-            Act::Theme { chat, .. } => {
-                // The chat shows it itself.
-                while let Some(serial) = self.gift_open_view() {
-                    self.star_close(serial, window, cx);
-                }
+            // The chat shows it itself.
+            Act::Theme { chat, .. } if here => {
+                self.gift_close(from, true, window, cx);
                 self.section_forward();
                 self.open_peer(*chat, window, cx);
             }
-            Act::Send { .. } | Act::Offer { .. } | Act::Bid { .. } => self.gift_sent(window, cx),
-            _ => {
-                // The card of a gift that was given away, or has become another
-                // one, says what is not so any more.
-                while let Some(serial) = self.gift_open_view() {
-                    self.star_close(serial, window, cx);
-                }
-                self.gift_sent(window, cx);
-            }
+            Act::Theme { .. } => {}
+            Act::Send { .. } | Act::Offer { .. } | Act::Bid { .. } => self.gift_close(from, false, window, cx),
+            // The card of a gift that was given away, or has become another
+            // one, says what is not so any more.
+            _ => self.gift_close(from, true, window, cx),
         }
         self.gift_reread(cx);
-    }
-
-    /// The box with the card of a gift, if one is open
-    fn gift_open_view(&mut self) -> Option<u64> {
-        let bill = self.open_box(|dialog| match dialog {
-            crate::kit::boxes::Dialog::Pay(bill) => {
-                let is_card = matches!(&bill.page, sheet::Page::Gift(page) if matches!(**page, Page::View(_)));
-                is_card.then_some(&mut **bill)
-            }
-            _ => None,
-        })?;
-        Some(bill.serial)
     }
 
     /// The balance is asked for anew: after a payment whose end is unknown.
@@ -353,5 +378,38 @@ impl Rustgram {
         if self.gifts.shelf.is_some() {
             self.gift_shelf_again(cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn open(serial: u64, page: Page) -> Dialog {
+        let page = sheet::Page::Gift(Box::new(page));
+        Dialog::Pay(Box::new(Bill { serial, page, since: Instant::now(), busy: None, told: None, slug: None }))
+    }
+
+    fn card() -> Page {
+        let gift = tdlib_rs::enums::SentGift::Upgraded(types::SentGiftUpgraded { gift: demo::unique(7) });
+        Page::View(view::View { gift: view::bare(gift), owner: 1, mine: true, sent: false, to: 0 })
+    }
+
+    #[test]
+    fn a_late_answer_closes_only_what_it_has_begun_in() {
+        let ask = || Page::Ask(deal::ask_sell("7_1".into(), 5, "", None));
+        // A card (3) with a question over it (5); later a card of another gift.
+        let before = [open(3, card()), open(5, ask()), Dialog::LogOut];
+        let from: Vec<u64> = before.iter().filter_map(|dialog| under(dialog, 5)).collect();
+        assert_eq!(from, [3, 5]);
+        assert!(ends(&before[0], &from, true));
+        // The card stays where the gift is still the same.
+        assert!(!ends(&before[0], &from, false));
+        for later in [open(8, card()), open(9, ask()), Dialog::LogOut] {
+            assert!(!ends(&later, &from, true));
+        }
+        // It did not lie over what came after it.
+        assert_eq!(under(&open(8, card()), 5), None);
     }
 }

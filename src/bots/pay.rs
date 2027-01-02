@@ -1047,6 +1047,7 @@ impl Rustgram {
         if slug.is_some() {
             self.web_pending = None;
         }
+        let gifts = self.gift_chain(serial);
         self.star_close(serial, window, cx);
         if self.client().is_none() {
             self.star_demo_bought(&check.invoice, window, cx);
@@ -1056,7 +1057,7 @@ impl Rustgram {
         self.notify_user(tf("lng_payments_success", &values).replace("**", ""), cx);
         match &check.invoice {
             InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
-                self.gift_sent(window, cx)
+                self.gift_close(&gifts, false, window, cx)
             }
             InputInvoice::Telegram(_) => self.star_packed(window, cx),
             _ => {}

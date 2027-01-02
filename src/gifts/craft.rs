@@ -176,16 +176,7 @@ impl Rustgram {
     /// The button. Those that the box shows as chosen are burned.
     pub(super) fn gift_crafted(&mut self, serial: u64, craft: Craft, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<String> = craft.gifts().map(|gift| gift.received_gift_id.clone()).collect();
-        let ask = Ask {
-            face: 0,
-            title: String::new(),
-            words: String::new(),
-            button: String::new(),
-            price: Sum::Free,
-            act: Act::Craft { ids },
-            done: String::new(),
-        };
-        self.gift_do(serial, ask, window, cx);
+        self.gift_do(serial, Ask::shown(Sum::Free, Act::Craft { ids }, String::new()), window, cx);
     }
 
     pub(super) fn gift_craft_box(&self, bill: &Bill, craft: &Craft, cx: &mut Context<Self>) -> Div {

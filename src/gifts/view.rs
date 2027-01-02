@@ -17,7 +17,7 @@ use crate::{
     messages::reactions::pixels,
     stars::{
         STAR, amount::grouped, ledger::Cell, sender_id,
-        sheet::{Bill, WIDE, centered, title},
+        sheet::{Bill, Paying, WIDE, centered, title},
     },
     stickers::custom::thing_picture,
     telegram::{model::{day_label, exact}, td},
@@ -133,6 +133,35 @@ pub fn of_message(content: &MessageContent, date: i64) -> Option<types::Received
         },
         _ => return None,
     })
+}
+
+/// What an upgrade has made, by its answer alone
+pub fn risen(found: types::UpgradeGiftResult) -> types::ReceivedGift {
+    types::ReceivedGift {
+        received_gift_id: found.received_gift_id,
+        is_saved: found.is_saved,
+        can_be_transferred: found.can_be_transferred,
+        transfer_star_count: found.transfer_star_count,
+        drop_original_details_star_count: found.drop_original_details_star_count,
+        next_transfer_date: found.next_transfer_date,
+        next_resale_date: found.next_resale_date,
+        export_date: found.export_date,
+        ..bare(SentGift::Upgraded(types::SentGiftUpgraded { gift: found.gift }))
+    }
+}
+
+/// Who has the gift of a message: whoever has got it, or whoever that one has
+/// given it to since then. `me` has it no more in that case, whatever the
+/// gift itself says of its owner.
+fn holder(content: &MessageContent, me: i64) -> i64 {
+    match content {
+        MessageContent::MessageGift(m) => sender_id(&m.receiver_id),
+        MessageContent::MessageUpgradedGift(m) if m.was_transferred => {
+            m.gift.owner_id.as_ref().map(sender_id).filter(|owner| *owner != me).unwrap_or(0)
+        }
+        MessageContent::MessageUpgradedGift(m) => sender_id(&m.receiver_id),
+        _ => 0,
+    }
 }
 
 pub fn unique(gift: &types::ReceivedGift) -> Option<&types::UpgradedGift> {
@@ -273,12 +302,6 @@ impl Rustgram {
         self.gift_open(Page::View(view), window, cx)
     }
 
-    /// One that the user has got just now, or has on the own shelf
-    pub(super) fn gift_show_own(&mut self, gift: types::ReceivedGift, window: &mut Window, cx: &mut Context<Self>) {
-        let owner = self.me;
-        self.gift_show(View { gift, owner, mine: true, sent: false, to: 0 }, window, cx);
-    }
-
     /// «View» under the words about a gift
     pub fn gift_open_message(&mut self, message: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
@@ -290,12 +313,9 @@ impl Rustgram {
         let Some(gift) = of_message(&told.content, date) else {
             return self.gift_open_other(&told, (date, out), window, cx);
         };
-        let owner = match &*told.content {
-            MessageContent::MessageGift(m) => sender_id(&m.receiver_id),
-            MessageContent::MessageUpgradedGift(m) => sender_id(&m.receiver_id),
-            _ => 0,
-        };
-        let mine = self.gift_mine(owner) && !gift.received_gift_id.is_empty();
+        let owner = holder(&told.content, self.me);
+        let away = matches!(&*told.content, MessageContent::MessageUpgradedGift(m) if m.was_transferred);
+        let mine = !away && self.gift_mine(owner) && !gift.received_gift_id.is_empty();
         self.gift_show(View { gift, owner, mine, sent: out && owner != self.me, to: 0 }, window, cx);
     }
 
@@ -345,6 +365,10 @@ impl Rustgram {
     pub fn gift_step(&mut self, serial: u64, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.gifts.menu = None;
         cx.notify();
+        // Something is done with it already.
+        if self.star_bill(serial).is_none_or(|bill| bill.busy.is_some()) {
+            return;
+        }
         if let Some(Page::View(view)) = self.gift_page(serial).map(|page| page.clone()) {
             self.gift_act(serial, view, step, window, cx);
         }
@@ -391,6 +415,7 @@ impl Rustgram {
                     price,
                     act: Act::Forget { id },
                     done: tf("lng_gift_unique_info_removed", &[("name", &called)]),
+                    note: None,
                 };
                 self.gift_ask(ask, window, cx);
             }
@@ -414,8 +439,13 @@ impl Rustgram {
             this.notify_user(words.into(), cx);
         };
         let Some(client) = self.client() else { return done(self, &id, cx) };
+        // A menu without a box asks for it too, and is not busy itself.
+        let Some(once) = Paying::of(client, format!("gift shown {id}")) else { return };
         let sent = id.clone();
-        let request = async move { functions::toggle_gift_is_saved(sent, on, client).await };
+        let request = async move {
+            let _once = once;
+            functions::toggle_gift_is_saved(sent, on, client).await
+        };
         self.star_wait(serial, request, window, cx, move |this, answer: Result<(), types::Error>, window, cx| match answer {
             Ok(()) => done(this, &id, cx),
             Err(error) => {
@@ -440,6 +470,15 @@ impl Rustgram {
         };
         let Some(client) = self.client() else { return done(self, &id, cx) };
         cx.spawn(async move |this, cx| {
+            // Each one sends the whole list, so the next one waits until the
+            // last one is in it.
+            // ponytail: looks ten times a second, a queue if the order of many matters
+            let _turn = loop {
+                match Paying::of(client, format!("gift pins {owner}")) {
+                    Some(turn) => break turn,
+                    None => cx.background_executor().timer(std::time::Duration::from_millis(100)).await,
+                }
+            };
             let answer = set_pinned(owner, &id, on, client).await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(true) => done(this, &id, cx),
@@ -875,6 +914,22 @@ mod tests {
         assert_eq!(steps(&other, 0), [Step::Link, Step::Offer]);
         // Telegram has not told which gift of the account it is.
         assert_eq!(steps(&view(|gift| gift.received_gift_id.clear()), 0), [Step::Link]);
+    }
+
+    #[test]
+    fn a_gift_that_went_on_is_nobodys_own() {
+        let told = |was_transferred, owner: i64| {
+            let owner_id = Some(crate::stars::sender(owner, true));
+            let mut content = demo::of_unique(types::UpgradedGift { owner_id, ..demo::unique(7) }, 1);
+            if let MessageContent::MessageUpgradedGift(m) = &mut content {
+                m.was_transferred = was_transferred;
+            }
+            holder(&content, 1)
+        };
+        assert_eq!(told(false, 1), 1);
+        assert_eq!(told(true, 5), 5);
+        // The message is older than the new owner, who is not known then.
+        assert_eq!(told(true, 1), 0);
     }
 
     #[test]

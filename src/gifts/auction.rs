@@ -23,7 +23,7 @@ use crate::{
     ui::{Rustgram, avatar},
 };
 use gpui::{Context, Div, Entity, FontWeight, Stateful, Window, div, prelude::*, px};
-use std::time::Duration;
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 use tdlib_rs::{
     enums::{AuctionState, GiftAuctionAcquiredGifts, GiftAuctionState},
     functions, types,
@@ -109,11 +109,22 @@ fn span(seconds: i32, one: bool) -> String {
     }
 }
 
-/// What is shown has to be what Telegram has: how much more is to be paid for
-/// a bid of `total`. Another sum is asked about once more.
-pub async fn still_due(auction: String, total: i64, client: i32) -> Result<Option<i64>, types::Error> {
-    let GiftAuctionState::GiftAuctionState(state) = functions::get_gift_auction_state(auction, client).await?;
-    Ok(active(&state).and_then(|active| due(active, total)))
+/// The stars of the bid that is in, and whoever gets the gift by it
+fn mine(state: &types::GiftAuctionState) -> Option<(i64, i64)> {
+    active(state).and_then(own).map(|bid| (bid.star_count, sender_id(&bid.owner_id)))
+}
+
+/// Who gets the gift by a raise, or by a bid with a letter to `to`
+fn gets(state: &types::GiftAuctionState, raises: bool, to: i64) -> i64 {
+    mine(state).filter(|_| raises).map_or(to, |(_, owner)| owner)
+}
+
+/// Whether Telegram has what the box has shown: the same bid for the same
+/// person, or none as before, and a bid of `total` costs `price` on top of it.
+/// Nothing is raised where no bid is left.
+pub fn agreed(state: &types::GiftAuctionState, shown: Option<(i64, i64)>, raises: bool, total: i64, price: i64) -> bool {
+    let due = active(state).and_then(|active| due(active, total));
+    mine(state) == shown && !(raises && shown.is_none()) && due == Some(price)
 }
 
 impl Auction {
@@ -130,9 +141,53 @@ impl Auction {
         self.bid.as_ref().map(|bid| bid.field.clone())
     }
 
+    /// Who gets the gift by a bid that is made now. Only a letter says so: a
+    /// raise leaves it to whomever the bid is for, which another device may
+    /// have changed.
+    fn recipient(&self) -> i64 {
+        gets(&self.state, self.raises(), self.to)
+    }
+
+    fn raises(&self) -> bool {
+        self.bid.as_ref().is_some_and(|bid| bid.letter.is_none())
+    }
+
+    /// There is a box with a bid, but nothing to raise: it has won or is back.
+    /// A new one needs its words first.
+    fn unwritten(&self) -> bool {
+        self.raises() && mine(&self.state).is_none()
+    }
+
     /// It has ended, or the time for it has passed.
     fn over(&self) -> bool {
         active(&self.state).is_none_or(|active| i64::from(active.end_date) <= self.at)
+    }
+}
+
+thread_local! {
+    /// How many boxes show an auction, in all the windows of an account
+    static WATCHED: RefCell<HashMap<(i32, i64), usize>> = RefCell::default();
+}
+
+/// Telegram tells what changes in an auction while at least one box shows it.
+struct Watch((i32, i64));
+
+impl Watch {
+    fn begin(client: i32, gift: i64) -> Self {
+        WATCHED.with_borrow_mut(|all| *all.entry((client, gift)).or_default() += 1);
+        Self((client, gift))
+    }
+
+    /// The box is closed. Returns whether it was the last one.
+    fn end(self) -> bool {
+        WATCHED.with_borrow_mut(|all| {
+            let left = all.get(&self.0).map_or(0, |count| count.saturating_sub(1));
+            match left {
+                0 => _ = all.remove(&self.0),
+                _ => _ = all.insert(self.0, left),
+            }
+            left == 0
+        })
     }
 }
 
@@ -170,9 +225,9 @@ impl Rustgram {
         let (gift, sticker) = (auction.state.gift.id, auction.state.gift.sticker.clone());
         let serial = self.gift_open(Page::Auction(auction), window, cx);
         self.gift_fetch(&sticker, cx);
-        let client = self.client();
+        let watch = self.client().map(|client| (Watch::begin(client, gift), client));
         cx.spawn(async move |this, cx| {
-            if let Some(client) = client {
+            if let Some((_, client)) = watch {
                 let _ = functions::open_gift_auction(gift, client).await;
             }
             loop {
@@ -187,7 +242,10 @@ impl Rustgram {
                     break;
                 }
             }
-            if let Some(client) = client {
+            // Another box may show it by now.
+            if let Some((watch, client)) = watch
+                && watch.end()
+            {
                 let _ = functions::close_gift_auction(gift, client).await;
             }
         })
@@ -218,12 +276,38 @@ impl Rustgram {
                 && let Page::Auction(auction) = &mut **page
                 && auction.state.gift.id == state.gift.id
             {
+                let other = auction.bid.is_some() && mine(&auction.state) != mine(&state);
                 *auction.state = state.clone();
+                // Another device has changed the bid, or it has won. That is
+                // read before the button can be pressed; where this box itself
+                // has just paid, the answer tells the rest.
+                if other && bill.busy.is_none() {
+                    (bill.told, bill.since) = (Some(t("own_gift_bid_stale").into()), std::time::Instant::now());
+                }
             }
             // The next one may show it too.
             None
         });
         cx.notify();
+    }
+
+    /// The bid was not put in, as Telegram has another one or none. Nothing
+    /// was paid.
+    pub(super) fn gift_bid_anew(&mut self, serial: u64, state: types::GiftAuctionState, window: &mut Window, cx: &mut Context<Self>) {
+        self.gift_auction_changed(state, cx);
+        let found = self.gift_page(serial).and_then(|page| if let Page::Auction(auction) = page { Some(auction.clone()) } else { None });
+        match found {
+            Some(auction) if auction.unwritten() && !auction.over() => self.gift_bid_write(serial, auction, window, cx),
+            // The box says itself that the auction has ended.
+            Some(auction) if auction.over() => self.star_tell(serial, t("own_star_stale").into(), cx),
+            _ => self.star_tell(serial, t("own_gift_bid_stale").into(), cx),
+        }
+    }
+
+    /// The words of a new bid come first, in a box of their own.
+    fn gift_bid_write(&mut self, serial: u64, auction: Auction, window: &mut Window, cx: &mut Context<Self>) {
+        self.star_close(serial, window, cx);
+        self.gift_write(0, auction.to, Thing::Bid(Box::new(auction)), window, cx);
     }
 
     /// After a payment whose end is unknown: what has become of the bid
@@ -249,6 +333,9 @@ impl Rustgram {
         let Some(bid) = &auction.bid else {
             return self.gift_write(0, auction.to, Thing::Bid(Box::new(auction)), window, cx);
         };
+        if auction.unwritten() {
+            return self.gift_bid_write(serial, auction, window, cx);
+        }
         let same = moved(active, bid.letter.is_some(), auction.to).is_none();
         let enough = |total: &i64| *total >= least(active) || same && due(active, *total).is_none();
         let Some(total) = auction.total(bid, cx).filter(enough) else {
@@ -260,21 +347,15 @@ impl Rustgram {
         let raised = own(active).is_some();
         let done = tn("lng_auction_bid_done_text", auction.per_round().into(), &[]);
         let head = t(if raised { "lng_auction_bid_increased_title" } else { "lng_auction_bid_placed_title" });
-        let ask = Ask {
-            face: 0,
-            title: String::new(),
-            words: String::new(),
-            button: put(raised, more),
-            price: Sum::Stars(more),
-            act: Act::Bid {
-                auction: auction.state.gift.auction_info.as_ref().map(|info| info.id.clone()).unwrap_or_default(),
-                gift: auction.state.gift.id,
-                total,
-                letter: bid.letter.clone().map(|(text, hidden)| (auction.to, text, hidden)),
-            },
-            done: format!("{head}\n{done}"),
+        let act = Act::Bid {
+            auction: auction.state.gift.auction_info.as_ref().map(|info| info.id.clone()).unwrap_or_default(),
+            gift: auction.state.gift.id,
+            total,
+            to: auction.recipient(),
+            mine: mine(&auction.state),
+            letter: bid.letter.clone(),
         };
-        self.gift_do(serial, ask, window, cx);
+        self.gift_do(serial, Ask::shown(Sum::Stars(more), act, format!("{head}\n{done}")), window, cx);
     }
 
     /// AuctionGotGiftsBox: what the user has won there
@@ -523,6 +604,7 @@ impl Rustgram {
             centered(emoji::rich(&format!("{already} {now}"))).pt(px(8.))
         });
         let button = match (mine, due(active, total)) {
+            _ if auction.unwritten() => t("lng_auction_join_bid").into(),
             (_, Some(stars)) => put(mine.is_some(), stars),
             (Some(_), None) if was.is_none() => t("lng_box_ok").into(),
             _ => t("lng_auction_join_bid").into(),
@@ -538,7 +620,7 @@ impl Rustgram {
             .child(head(t("lng_auction_bid_winners_title")))
             .children(winners.collect::<Vec<_>>())
             .child(div().px(px(24.)).pt(px(8.)).text_size(px(12.)).text_color(c("windowSubTextFg")).child(note))
-            .child(centered(emoji::rich(&format!("{}: **{}**", t("lng_credits_box_history_entry_peer"), self.gift_peer_name(auction.to)))).pt(px(8.)))
+            .child(centered(emoji::rich(&format!("{}: **{}**", t("lng_credits_box_history_entry_peer"), self.gift_peer_name(auction.recipient())))).pt(px(8.)))
             .children(changes)
             .child(self.star_button(bill, button, cx))
     }
@@ -582,6 +664,40 @@ mod tests {
         assert_eq!(moved(&mine, false, was + 1), None);
         assert_eq!(moved(&bids(Some((300, true))), true, was + 1), None);
         assert_eq!(moved(&bids(None), true, was + 1), None);
+    }
+
+    #[test]
+    fn a_bid_is_paid_only_while_it_is_the_one_that_was_shown() {
+        // 300 stars for 1 (Alice), raised to 500.
+        let state = |own: Option<(i64, i64)>| super::super::demo::auction(own);
+        let shown = Some((300, 1));
+        assert!(agreed(&state(Some((300, 1))), shown, true, 500, 200));
+        // The same sum is for 2 (Bob) by now, or another sum is in.
+        assert!(!agreed(&state(Some((300, 2))), shown, true, 500, 200));
+        assert!(!agreed(&state(Some((400, 1))), shown, true, 500, 200));
+        assert!(!agreed(&state(Some((500, 1))), shown, true, 500, 200));
+        // It has won or is back: that is no raise, and costs all of it.
+        assert!(!agreed(&state(None), shown, true, 500, 200));
+        assert!(!agreed(&state(None), None, true, 500, 500));
+        // The box for a raise names whoever it is for by now.
+        assert_eq!([gets(&state(shown), true, 1), gets(&state(Some((300, 2))), true, 1)], [1, 2]);
+        assert_eq!([gets(&state(shown), false, 2), gets(&state(None), true, 1)], [2, 1]);
+        // A first bid, where nothing was in and nothing is now
+        assert!(agreed(&state(None), None, false, 500, 500));
+        assert!(!agreed(&state(Some((300, 1))), None, false, 500, 500));
+        assert!(!agreed(&state(None), None, false, 500, 200));
+    }
+
+    #[test]
+    fn an_auction_is_left_with_the_last_box_that_shows_it() {
+        let old = Watch::begin(-7, 1);
+        let new = Watch::begin(-7, 1);
+        let other = Watch::begin(-7, 2);
+        // The old one notices a second later that it is closed.
+        assert!(!old.end());
+        assert!(other.end());
+        assert!(new.end());
+        assert!(Watch::begin(-7, 1).end());
     }
 
     #[test]

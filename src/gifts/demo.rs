@@ -306,8 +306,8 @@ pub fn unique(number: i32) -> types::UpgradedGift {
         can_send_purchase_offer: true,
         craft_probability_per_mille: 0,
         value_currency: "USD".into(),
-        value_amount: 1_250,
-        value_usd_amount: 1_250,
+        value_amount: 6_000,
+        value_usd_amount: 6_000,
     }
 }
 
@@ -371,6 +371,26 @@ fn shelf(owner: i64) -> Vec<types::ReceivedGift> {
         .collect()
 }
 
+/// A message about a collectible gift that `to` has got
+pub fn of_unique(gift: types::UpgradedGift, to: i64) -> Content {
+    Content::MessageUpgradedGift(types::MessageUpgradedGift {
+        received_gift_id: format!("demo-{}", gift.number),
+        gift,
+        sender_id: Some(crate::stars::sender(FRIEND, true)),
+        receiver_id: crate::stars::sender(to, true),
+        origin: UpgradedGiftOrigin::Transfer,
+        is_saved: true,
+        can_be_transferred: true,
+        was_transferred: false,
+        transfer_star_count: 25,
+        drop_original_details_star_count: 0,
+        next_transfer_date: 0,
+        next_resale_date: 0,
+        export_date: 0,
+        craft_date: 0,
+    })
+}
+
 fn message_gift(gift: types::Gift, text: &str) -> types::MessageGift {
     types::MessageGift {
         sell_star_count: gift.default_sell_star_count,
@@ -401,22 +421,11 @@ impl Rustgram {
         let name = "Даша Щедрая";
         let person = Person { name: name.into(), first: "Даша".into(), contact: true, ..Person::default() };
         self.people.insert(FRIEND, person);
-        let usual = message_gift(gift(1, 3, 50, None), "");
-        let unique_gift = types::MessageUpgradedGift {
-            gift: unique(1207),
-            sender_id: Some(crate::stars::sender(FRIEND, true)),
-            receiver_id: crate::stars::sender(1, true),
-            origin: UpgradedGiftOrigin::Transfer,
-            received_gift_id: "demo-1207".into(),
-            is_saved: true,
-            can_be_transferred: true,
-            was_transferred: false,
-            transfer_star_count: 25,
-            drop_original_details_star_count: 0,
-            next_transfer_date: 0,
-            next_resale_date: 0,
-            export_date: 0,
-            craft_date: 0,
+        // Its upgrade was paid for with it.
+        let usual = types::MessageGift {
+            can_be_upgraded: true,
+            prepaid_upgrade_star_count: 25,
+            ..message_gift(gift(1, 3, 50, None), "")
         };
         let to_friend = |mut gift: types::MessageGift| {
             std::mem::swap(gift.sender_id.as_mut().unwrap(), &mut gift.receiver_id);
@@ -453,12 +462,28 @@ impl Rustgram {
                 expiration_date: (model::now() + 9 * 3600 + 900) as i32,
             })
         };
+        let code = types::MessagePremiumGiftCode {
+            creator_id: Some(crate::stars::sender(FRIEND, true)),
+            text: formatted("Это тебе"),
+            is_from_giveaway: false,
+            is_unclaimed: false,
+            currency: "USD".into(),
+            amount: 1_199,
+            cryptocurrency: String::new(),
+            cryptocurrency_amount: 0,
+            month_count: 3,
+            day_count: 90,
+            sticker: Some(sticker(3)),
+            code: "demo".into(),
+        };
         let told = [
+            (false, Content::MessagePremiumGiftCode(code.clone())),
+            (true, Content::MessagePremiumGiftCode(code)),
             (false, Content::MessageGiftedPremium(premium)),
             (true, Content::MessageGiftedStars(stars)),
-            (false, Content::MessageGift(usual.clone())),
+            (false, Content::MessageGift(usual)),
             (true, Content::MessageGift(to_friend(message_gift(gift(2, 2, 200, Some((12_400, 100_000))), "С днём рождения! 🎂")))),
-            (false, Content::MessageUpgradedGift(unique_gift)),
+            (false, of_unique(unique(1207), 1)),
             (false, offer(42, GiftPurchaseOfferState::Pending)),
             (true, offer(1207, GiftPurchaseOfferState::Rejected)),
         ];
@@ -503,9 +528,9 @@ impl Rustgram {
                     self.gifts.demo.gifts.insert(*to, all);
                 }
             }
-            Act::Buy { name, to } => {
-                let number = name.rsplit('-').next().and_then(|number| number.parse().ok()).unwrap_or(7);
-                let mut gift = unique(number);
+            Act::Buy { gift, to } => {
+                let (mut gift, number) = ((**gift).clone(), gift.number);
+                gift.resale_parameters = None;
                 gift.owner_id = Some(crate::stars::sender(*to, *to > 0));
                 let mut all = self.gifts.demo.of(*to);
                 all.insert(0, types::ReceivedGift {
@@ -518,7 +543,7 @@ impl Rustgram {
                 });
                 self.gifts.demo.gifts.insert(*to, all);
             }
-            Act::Answer { message, accept } => {
+            Act::Answer { message, accept, .. } => {
                 let state = if *accept { GiftPurchaseOfferState::Accepted } else { GiftPurchaseOfferState::Rejected };
                 let told = self.chat_mut(FRIEND).and_then(|chat| chat.messages.iter_mut().find(|one| one.id == *message));
                 if let Some(told) = told.and_then(|message| message.gift.as_mut())
@@ -528,10 +553,7 @@ impl Rustgram {
                     told.content = std::sync::Arc::new(Content::MessageUpgradedGiftPurchaseOffer(offer));
                 }
             }
-            Act::Bid { total, letter, .. } => {
-                let to = letter.as_ref().map(|(to, ..)| *to).or(self.gifts.demo.bid.map(|(_, to)| to));
-                self.gifts.demo.bid = Some((*total, to.unwrap_or(self.me)));
-            }
+            Act::Bid { total, to, .. } => self.gifts.demo.bid = Some((*total, *to)),
             Act::Theme { gift, chat } => self.demo_gift_look(*chat, gift),
             _ => {}
         }
@@ -541,10 +563,11 @@ impl Rustgram {
             self.demo_gift_came(sold.gift, *to, text.clone());
         }
         self.rebuild();
-        match ask.price {
-            Sum::Stars(price) => self.stars.own = Some(self.stars.balance() - Amount::whole(price)),
-            Sum::Ton(price) => self.stars.ton = self.stars.ton.map(|own| own - words::cents(price)),
-            Sum::Free => {}
+        if ask.stars() > 0 {
+            self.stars.own = Some(self.stars.balance() - Amount::whole(ask.stars()));
+        }
+        if let Sum::Ton(price) = ask.price {
+            self.stars.ton = self.stars.ton.map(|own| own - words::cents(price));
         }
     }
 
@@ -581,14 +604,14 @@ impl Rustgram {
 
     /// What an upgrade makes of a made-up gift
     pub(super) fn gift_demo_rise(&mut self, id: &str, keep: bool) -> Option<types::ReceivedGift> {
-        let me = self.me;
-        let all = self.gifts.demo.gifts.get_mut(&me)?;
-        let old = all.iter_mut().find(|gift| gift.received_gift_id == id)?;
+        let all = self.gifts.demo.gifts.iter_mut();
+        let (owner, old) = all.flat_map(|(owner, all)| all.iter_mut().map(|gift| (*owner, gift))).find(|(_, gift)| gift.received_gift_id == id)?;
+        let owner = || crate::stars::sender(owner, owner > 0);
         let mut gift = unique(4_121);
-        gift.owner_id = Some(crate::stars::sender(me, true));
+        gift.owner_id = Some(owner());
         gift.original_details = keep.then(|| types::UpgradedGiftOriginalDetails {
             sender_id: old.sender_id.clone(),
-            receiver_id: crate::stars::sender(me, true),
+            receiver_id: owner(),
             text: old.text.clone(),
             date: old.date,
         });
