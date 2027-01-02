@@ -4,7 +4,7 @@
 
 use crate::{
     kit::{anim, emoji, icons::icon, lang::{t, tf}, radial, theme::c},
-    media::{playback::{Action, CIRCLE, presser, transfer}, viewer::keep_from_capture},
+    media::playback::{Action, CIRCLE, presser, transfer},
     telegram::model::{CardKind, ChatKind, Media, MediaKind, Message, duration},
     ui::{RowContext, RowMore, Rustgram, Tick, bubble, length_plate, measure, picture},
 };
@@ -63,15 +63,18 @@ impl Rustgram {
         shown
     }
 
+    /// Whether the window is kept out of screenshots for the layer: a round
+    /// message is not for them (setupPresenter). The viewer, which is drawn
+    /// with every frame, asks it and decides for the whole window.
+    // ponytail: the whole window is kept out of them, in Telegram only the message.
+    pub(super) fn once_hides(&self) -> bool {
+        self.once.as_ref().is_some_and(|once| once.message.media.is_some())
+    }
+
     pub fn once_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let once = self.once.as_ref()?;
         let (message, leaves) = (&once.message, once.leaves);
         let round = message.media.is_some();
-        // A round message is not for screenshots (setupPresenter).
-        // ponytail: the whole window is kept out of them, in Telegram only the message.
-        if round && !self.viewer_covers() {
-            keep_from_capture(window, true);
-        }
         let view = window.viewport_size();
         let width = view.width.as_f32();
         let chat = self.chat(once.chat)?;

@@ -476,7 +476,8 @@ impl Rustgram {
     /// Tells the sender that a voice or round message has been opened.
     pub fn mark_opened(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
         let Some(td) = &self.td else { return };
-        let found = self.chat(chat).and_then(|chat| chat.messages.iter().find(|m| m.id == message));
+        // It may sound from the shared media. What is of no message has a number below zero.
+        let found = self.found_message(chat, message).filter(|message| message.id > 0);
         let opens = found.is_some_and(|m| {
             let voice = m.card.is_some();
             let circle = m.media.as_ref().is_some_and(|media| media.kind == MediaKind::Circle);

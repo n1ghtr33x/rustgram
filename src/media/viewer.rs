@@ -12,7 +12,7 @@ use crate::{
     media::motion,
     media::playback::{Action, countdown, radial},
     media::viewer_film::{Boost, Film},
-    media::viewer_list::List,
+    media::viewer_list::{List, merged},
     media::viewer_menu::Shown,
     media::viewer_more::{More, cut_to},
     media::viewer_place::{Place, Room},
@@ -216,7 +216,7 @@ pub(super) struct Saved {
 #[derive(Clone)]
 pub struct Viewer {
     /// Which of the opened viewers this is
-    born: u64,
+    pub(super) born: u64,
     pub(super) shots: Rc<Vec<Shot>>,
     pub(super) at: usize,
     /// For each of them the album it was sent in, or zero
@@ -350,7 +350,7 @@ fn pictured(name: &str) -> bool {
 
 /// A picture that was sent as a file, as it is shown until its file has come:
 /// Telegram tells only the shape of it, by the small picture it has sent.
-fn picture_file(message: &Message) -> Option<Media> {
+pub(super) fn picture_file(message: &Message) -> Option<Media> {
     /// The longer side of what is not here yet
     const LONG: f32 = 1280.;
     let card = message.card.as_ref().filter(|_| !message.vanishes)?;
@@ -577,9 +577,9 @@ impl Rustgram {
         self.viewer_load(cx);
     }
 
-    /// Shows a picture that was sent as a file, with the others of the chat.
-    /// One that has not come yet comes while it is shown. Returns whether
-    /// there was one to show.
+    /// Shows a picture that was sent as a file, with the others of the chat
+    /// or, from there, of its shared media. One that has not come yet comes
+    /// while it is shown. Returns whether there was one to show.
     pub fn view_file(
         &mut self,
         chat: i64,
@@ -588,7 +588,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) -> bool {
         // Whether the clicked file is a picture is told without reading any.
-        let Some(media) = self.message(chat, message).and_then(picture_file) else { return false };
+        let Some(media) = self.found_message(chat, message).and_then(picture_file) else { return false };
         match self.files.get(&media.full) {
             Some(path) if file_size(path).is_none() => return false,
             Some(_) => {}
@@ -596,10 +596,11 @@ impl Rustgram {
             None if self.coming(chat, message, media.full, cx).is_some() => return false,
             None => self.view_file_comes((chat, message), media.full, cx),
         }
-        let shots = self.chat(chat).map(|c| kinds(chat, &c.messages, Sort::Files)).unwrap_or_default();
-        if shots.iter().all(|shot| shot.message != message) {
-            return false;
-        }
+        let shared = self.profile.as_ref().filter(|profile| profile.peer == chat).map(|profile| &profile.shared);
+        let lists = self.chat(chat).map(|chat| &chat.messages).into_iter().chain(shared);
+        // The newest of the shared media is the first there.
+        let mut lists = lists.map(|messages| merged(&[], kinds(chat, messages, Sort::Files)));
+        let Some(shots) = lists.find(|shots| shots.iter().any(|shot| shot.message == message)) else { return false };
         self.view(shots, message, window, cx);
         if let Some(viewer) = &mut self.viewer {
             viewer.sort = Sort::Files;
@@ -626,6 +627,7 @@ impl Rustgram {
         }
         // One that has a window of its own may show something else already.
         if let Some(old) = self.viewer.take() {
+            self.play_none_of(&old.shots);
             old.forget(cx);
         }
         self.menu = None;
@@ -690,6 +692,7 @@ impl Rustgram {
         self.viewer_restore(true, window);
         self.viewer_window_close(cx);
         let Some(viewer) = self.viewer.take() else { return };
+        self.play_none_of(&viewer.shots);
         viewer.forget(cx);
         self.stop_film(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
@@ -704,7 +707,8 @@ impl Rustgram {
         let message = self
             .chat(shot.chat)
             .and_then(|chat| chat.messages.iter().find(|m| m.id == shot.message));
-        shot.vanishes && message.is_none_or(|message| message.media.is_none())
+        // The parts of a bought post have numbers that no message has.
+        shot.vanishes && shot.message > 0 && message.is_none_or(|message| message.media.is_none())
     }
 
     /// The message of a shot, wherever it was found.
@@ -748,9 +752,6 @@ impl Rustgram {
                 self.download_and(clip.file, Some((shot.chat, shot.message)), cx);
             }
             None => self.want_files(&[shot.media.full], cx),
-        }
-        if shot.vanishes && shot.media.clip.is_none() {
-            self.mark_opened(shot.chat, shot.message, cx);
         }
         self.viewer_make(cx);
         self.viewer_ask_more(cx);
@@ -801,9 +802,6 @@ impl Rustgram {
             let Some(viewer) = &mut self.viewer else { return };
             let rights = Rights { forward: all, copy: all, save: all, for_self: true, for_all: true };
             viewer.rights = Some((message, rights));
-            // Half a minute, to see the time go.
-            let timer = Ttl::Timer { until: Instant::now() + Duration::from_secs(30), total: 30. };
-            viewer.ttl = vanishes.then_some((message, if message % 2 == 0 { timer } else { Ttl::Once }));
             // In the made-up chats only the films among the shared media have ads.
             if chat == 9220 && viewer.shot().media.kind == MediaKind::Video {
                 self.viewer_ask_ads(cx);
@@ -816,20 +814,6 @@ impl Rustgram {
             else {
                 return;
             };
-            // Its time runs from the moment it was opened, which was asked for before this.
-            let sent = match vanishes {
-                true => functions::get_message(chat, message, client).await.ok(),
-                false => None,
-            };
-            let ttl = sent.and_then(|enums::Message::Message(sent)| match sent.self_destruct_type? {
-                MessageSelfDestructType::Immediately => Some(Ttl::Once),
-                MessageSelfDestructType::Timer(timer) => {
-                    let total = timer.self_destruct_time.max(1) as f32;
-                    let left = Some(sent.self_destruct_in as f32).filter(|left| *left > 0.);
-                    let until = Instant::now() + Duration::from_secs_f32(left.unwrap_or(total));
-                    Some(Ttl::Timer { until, total })
-                }
-            });
             let rights = Rights {
                 forward: found.can_be_forwarded,
                 copy: found.can_be_copied,
@@ -840,10 +824,43 @@ impl Rustgram {
             let _ = this.update(cx, |this, cx| {
                 if let Some(viewer) = this.viewer.as_mut().filter(|v| v.shows(chat, message)) {
                     viewer.rights = Some((message, rights));
-                    viewer.ttl = ttl.map(|ttl| (message, ttl));
                     if found.can_get_video_advertisements {
                         this.viewer_ask_ads(cx);
                     }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The picture of a message is seen now, or its sound is heard: Telegram
+    /// is told, and the time of what vanishes runs from then.
+    pub(super) fn has_opened(&mut self, chat: i64, message: i64, cx: &mut Context<Self>) {
+        self.mark_opened(chat, message, cx);
+        let client = self.client();
+        let shown = |viewer: &&mut Viewer| viewer.shows(chat, message) && viewer.shot().vanishes && message > 0;
+        let Some(viewer) = self.viewer.as_mut().filter(shown) else { return };
+        let Some(client) = client else {
+            // Half a minute, to see the time go.
+            let timer = Ttl::Timer { until: Instant::now() + Duration::from_secs(30), total: 30. };
+            viewer.ttl = Some((message, if message % 2 == 0 { timer } else { Ttl::Once }));
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(enums::Message::Message(sent)) = functions::get_message(chat, message, client).await else { return };
+            let ttl = match sent.self_destruct_type {
+                Some(MessageSelfDestructType::Immediately) => Ttl::Once,
+                Some(MessageSelfDestructType::Timer(timer)) => {
+                    let total = timer.self_destruct_time.max(1) as f32;
+                    let left = Some(sent.self_destruct_in as f32).filter(|left| *left > 0.);
+                    Ttl::Timer { until: Instant::now() + Duration::from_secs_f32(left.unwrap_or(total)), total }
+                }
+                None => return,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(viewer) = this.viewer.as_mut().filter(|viewer| viewer.shows(chat, message)) {
+                    viewer.ttl = Some((message, ttl));
                     cx.notify();
                 }
             });
@@ -1017,11 +1034,13 @@ impl Rustgram {
     /// What the shown picture is to be made as, and from which file, if it
     /// cannot be drawn as it lies there: it is turned or mirrored, or it came
     /// as a file and may be of any size. A film is turned by its player; this
-    /// is for what stands for it until it plays.
+    /// is for what stands for it until it plays. A photo that vanishes is
+    /// always made: so it is known when it is seen.
     fn viewer_to_make(&self, viewer: &Viewer) -> Option<(MadeKey, i32)> {
         let shot = viewer.shot();
         let key = viewer.made_key();
-        let plain = key.2 == 0 && key.3 == (false, false) && !self.shot_is_file(shot);
+        let watched = shot.vanishes && shot.media.clip.is_none();
+        let plain = key.2 == 0 && key.3 == (false, false) && !watched && !self.shot_is_file(shot);
         let file = if shot.media.clip.is_some() { shot.media.file } else { shot.media.full };
         (!plain).then_some((key, file))
     }
@@ -1071,10 +1090,17 @@ impl Rustgram {
                 if viewer.making == Some(key) {
                     viewer.making = None;
                 }
-                if viewer.made_key() == key
-                    && let Some(old) = viewer.made.replace(Made { key, image })
-                {
-                    cx.drop_image(old.image, None);
+                if viewer.made_key() == key {
+                    let old = viewer.made.replace(Made { key, image });
+                    // A turned one was seen before it was turned. A film is
+                    // opened by its player, and this is only its still picture.
+                    let first = old.as_ref().is_none_or(|old| (old.key.0, old.key.1) != (key.0, key.1));
+                    if first && viewer.shot().vanishes && viewer.shot().media.clip.is_none() {
+                        this.has_opened(key.0, key.1, cx);
+                    }
+                    if let Some(old) = old {
+                        cx.drop_image(old.image, None);
+                    }
                 }
                 cx.notify();
             });
@@ -1547,7 +1573,7 @@ impl Rustgram {
 
     pub fn render_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(viewer) = self.viewer.as_ref().filter(|_| self.viewer_is_here(window)) else {
-            keep_from_capture(window, false);
+            keep_from_capture(window, self.once_hides());
             return None;
         };
         // The file of a picture that is to be made may have come only now.
@@ -1572,7 +1598,7 @@ impl Rustgram {
         // for a picture that is leaving (refreshScreenshotProtection).
         let known = viewer.rights.is_some_and(|(message, _)| message == shot.message);
         let free = shot.message <= 0 || (known && rights.save);
-        keep_from_capture(window, shot.vanishes || !free);
+        keep_from_capture(window, shot.vanishes || !free || self.once_hides());
         let (left, top, w, h) = self.viewer_rect(window)?;
         let turns = viewer.turns();
         let changed = self.viewer_to_make(viewer).is_some();
@@ -1598,8 +1624,9 @@ impl Rustgram {
         let own = frame.map(img).or(made.map(|made| img(made.image.clone()))).or_else(|| {
             let small = self.files.get(&media.file);
             let path = match changed {
-                // As it lies in the file it would be stretched, or is too large.
-                true => small.filter(|_| upright && media.file != media.full),
+                // As it lies in the file it would be stretched, or is too
+                // large, and what vanishes is not seen before it is opened.
+                true => small.filter(|_| upright && media.file != media.full && !shot.vanishes),
                 false => self.files.get(&media.full).or(small),
             };
             path.map(|path| img(path.clone()))

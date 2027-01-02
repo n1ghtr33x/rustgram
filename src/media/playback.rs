@@ -13,6 +13,7 @@ use crate::{
     media::player::{Player, Source, Track},
     media::player_bar::{self, Repeat},
     media::round_float,
+    media::save,
     media::speech,
     media::stream::Remote,
     kit::theme::c,
@@ -57,7 +58,7 @@ pub enum Action {
 impl Rustgram {
     /// A click on a file. A picture that was sent as a file is looked at, not
     /// looked for in its folder.
-    fn file_press(&mut self, chat: i64, message: i64, file: i32, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn file_press(&mut self, chat: i64, message: i64, file: i32, window: &mut Window, cx: &mut Context<Self>) {
         if !self.view_file(chat, message, window, cx) && !self.theme_file_view(chat, message, window, cx) {
             self.press(chat, message, file, Action::Reveal, cx);
         }
@@ -85,7 +86,9 @@ impl Rustgram {
             } else if action == Action::Play {
                 self.start_playing(chat, message, file, cx);
             } else if action == Action::Reveal {
-                cx.reveal_path(&path);
+                // What is not found is in the list of what the user has downloaded.
+                let may = self.found_message(chat, message).is_none_or(|found| self.may_reveal(chat, found, &path));
+                if may { cx.reveal_path(&path) } else { self.tell_kept(cx) }
             }
         } else if self.coming(chat, message, file, cx).is_some() {
             self.cancel_download(file, cx);
@@ -145,7 +148,7 @@ impl Rustgram {
     }
 
     /// A message of a chat, of its shared media or of what the viewer shows
-    pub(super) fn found_message(&self, chat: i64, message: i64) -> Option<&Message> {
+    pub fn found_message(&self, chat: i64, message: i64) -> Option<&Message> {
         // Channels number their messages alike: only what is of this chat.
         let shared = self.profile.iter().filter(|profile| profile.peer == chat).flat_map(|profile| &profile.shared);
         // What the viewer has found beyond the loaded part of the chat
@@ -214,7 +217,6 @@ impl Rustgram {
         self.stop_playing(cx);
         self.once_begins(chat, message);
         self.room_quiet_others(cx);
-        self.mark_opened(chat, message, cx);
         // What is around it, for the list and for the track that comes next
         self.player_load(&track, cx);
         let player = Player::start(track, source);
@@ -255,7 +257,7 @@ impl Rustgram {
 
     /// Draws what the player has made since the last time. False when it is over.
     fn follow_player(&mut self, cx: &mut Context<Self>) -> bool {
-        let (changed, over, old, state, turned) = {
+        let (changed, over, old, state, turned, begun) = {
             let mut playing = self.playing.borrow_mut();
             let Some(player) = playing.as_mut() else { return false };
             let picture = |player: &Player| player.shown.as_ref().map(Arc::as_ptr);
@@ -273,8 +275,13 @@ impl Rustgram {
                 || before.received != state.received
                 || (before.position * 30.) as i64 != (state.position * 30.) as i64;
             let turned = before.paused != state.paused || before.ended != state.ended;
-            (moved, state.ended && !before.ended, old, state, turned)
+            let begun = player.begins().then_some((player.track.chat, player.track.message));
+            (moved, state.ended && !before.ended, old, state, turned, begun)
         };
+        // Not before: what could not be played is not opened either.
+        if let Some((chat, message)) = begun {
+            self.has_opened(chat, message, cx);
+        }
         self.system_media(turned, cx);
         if let Some(old) = old {
             cx.drop_image(old, None);
@@ -1130,6 +1137,9 @@ fn thumbed_row(
     });
     let line = |top: f32| div().absolute().left(px(THUMB_TEXT)).w(px(width - THUMB_TEXT)).top(px(top)).truncate();
     let link = LINKS[if loaded { 2 } else { transfer.is_some() as usize }];
+    // A picture of a protected chat that was only looked at is in no folder.
+    let here = context.files.get(&card.file);
+    let linked = here.is_none_or(|path| save::may_reveal(context.kept.contains(&id), message, path));
     let link_fg = c(match (out, chosen) {
         (true, false) => "msgFileThumbLinkOutFg",
         (true, true) => "msgFileThumbLinkOutFgSelected",
@@ -1161,7 +1171,7 @@ fn thumbed_row(
         .child(line(3.).font_weight(FontWeight::SEMIBOLD).child(name.to_string()))
         .child(line(23.).text_color(c(if out { "mediaOutFg" } else { "mediaInFg" })).child(status))
         .child(
-            line(47.).flex().child(
+            line(47.).flex().children(linked.then(|| {
                 div()
                     .id("card-link")
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1172,8 +1182,8 @@ fn thumbed_row(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = reveal.update(cx, |this, cx| this.press(chat, id, file, Action::Reveal, cx));
-                    }),
-            ),
+                    })
+            })),
         )
 }
 

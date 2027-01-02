@@ -133,6 +133,8 @@ pub struct Player {
     shared: Arc<Mutex<Shared>>,
     /// What is known of a file that is still coming
     pub link: Option<Arc<Link>>,
+    /// Something of it was heard or seen.
+    begun: bool,
 }
 
 impl Drop for Player {
@@ -186,7 +188,15 @@ impl Player {
             commands,
             shared,
             link,
+            begun: false,
         }
+    }
+
+    /// Whether it has begun since the last time this was asked: what cannot be
+    /// played never does.
+    pub fn begins(&mut self) -> bool {
+        let goes = !self.state.failed && (self.state.position > 0. || self.shown.is_some());
+        goes && !std::mem::replace(&mut self.begun, true)
     }
 
     pub fn plays(&self, chat: i64, message: i64) -> bool {
@@ -568,7 +578,9 @@ mod tests {
         video::write_sample(&path, 320, 240, 3);
         let mut player = Player::start(Track::default(), path.clone());
         player.resize((160., 120.));
+        assert!(!player.begins());
         wait(&mut player, "a frame", |p| p.shown.is_some() && p.state.position > 0.);
+        assert!(player.begins() && !player.begins());
         let frame = player.shown.clone().unwrap();
         assert_eq!((frame.size(0).width.0, frame.size(0).height.0), (160, 120));
         let pixels = frame.as_bytes(0).unwrap();
@@ -606,6 +618,8 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(10));
         }
+        // What cannot be played has never begun: it is not marked as heard.
+        assert!(!player.begins());
         fs::remove_file(path).unwrap();
     }
 
