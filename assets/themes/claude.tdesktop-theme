@@ -94,6 +94,7 @@ historyPeerArchiveUserpicBg: #55544f;
 // Chat
 topBarBg: #1f1e1d;
 historyComposeAreaBg: #30302e;
+historyPinnedBg: historyComposeAreaBg;
 historyComposeButtonBg: historyComposeAreaBg;
 historyComposeButtonBgOver: windowBgOver;
 historyComposeAreaFg: #faf9f5;

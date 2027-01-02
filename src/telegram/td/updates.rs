@@ -57,6 +57,10 @@ impl Rustgram {
             Update::ChatDefaultDisableNotification(u) => {
                 self.note_hushed(u.chat_id, u.default_disable_notification)
             }
+            Update::MessageSuggestedPostInfo(u) => {
+                let offer = crate::suggest::Offer::read(&u.suggested_post_info);
+                self.on_offer(u.chat_id, u.message_id, offer);
+            }
             Update::MessageFactCheck(u) => {
                 if let Some(message) = self.message_mut(u.chat_id, u.message_id) {
                     message.fact = crate::messages::hush::fact(&u.fact_check);
@@ -160,6 +164,7 @@ impl Rustgram {
                 }
             }
             Update::Option(u) if crate::premium::knows(&u.name) => self.premium.note_option(u.name, &u.value),
+            Update::Option(u) if crate::suggest::OPTIONS.contains(&&*u.name) => self.suggest.note_option(u.name, &u.value),
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
@@ -518,6 +523,7 @@ impl Rustgram {
                 if let Some(message) = message {
                     message.edited = u.edit_date as i64;
                     message.buttons = requests::buttons(&u.reply_markup);
+                    message.buttons.extend(message.offer.iter().flat_map(crate::suggest::Offer::buttons));
                 }
                 if is_open(self, u.chat_id) {
                     self.refresh();

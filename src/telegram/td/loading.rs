@@ -308,6 +308,7 @@ impl Rustgram {
                 may_link: !secret,
                 may_embed: message.views > 0,
                 may_report: !message.out && message.service.is_none(),
+                may_offer: self.suggest_open(chat) && message.out && !told && message.offer.is_none(),
                 may_count: message.views > 0 && self.has_stats(chat),
                 may_choose: false,
                 up_to: false,
@@ -359,6 +360,7 @@ impl Rustgram {
                     may_link: false,
                     may_embed: false,
                     may_report: false,
+                    may_offer: false,
                     may_count: false,
                     may_choose: false,
                     up_to: false,
@@ -380,6 +382,7 @@ impl Rustgram {
                     menu.may_copy = rights.can_be_copied;
                     menu.may_save = rights.can_be_saved;
                     menu.may_link = rights.can_get_link;
+                    menu.may_offer = rights.can_add_offer;
                     menu.may_embed = rights.can_get_embedding_code;
                     menu.may_count = rights.can_get_statistics;
                     menu.may_report = rights.can_report_chat && !menu.message.out;

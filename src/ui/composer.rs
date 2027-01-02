@@ -43,6 +43,9 @@ impl Rustgram {
             return;
         }
         let (count, again) = (1 + self.passing_shown().len(), sticker.clone());
+        if self.suggest_refuses(id, count, cx) {
+            return;
+        }
         if !self.star_may_send(&[id], count, cx, move |this, _, cx| {
             if this.selected == Some(id) {
                 this.send_sticker(&again, cx);
@@ -92,6 +95,9 @@ impl Rustgram {
         if count > 0 && over.is_none() && self.topic_first(cx, again) {
             return;
         }
+        if over.is_none() && self.editing.is_none() && self.selected.is_some_and(|id| self.suggest_refuses(id, count, cx)) {
+            return;
+        }
         let to = over.map(|(author, _)| author).or(self.selected.filter(|_| self.editing.is_none()));
         if let Some(to) = to.filter(|_| count > 0)
             && !self.star_may_send(&[to], count, cx, move |this, window, cx| {
@@ -124,7 +130,7 @@ impl Rustgram {
             }
             return;
         }
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         if self.td.is_some() {
             self.post_photos(id, photos, (as_files, veil), caption, reply_to.map(|m| m.id), cx);
             return;
@@ -170,9 +176,16 @@ impl Rustgram {
         }
     }
 
-    /// What is answered by something that is sent now. Under an edit it waits on.
+    /// What is answered by something that is sent now. Under an edit it waits
+    /// on. Of a draft only the number may be known, as long as Telegram has
+    /// not told the message, and that is enough to answer it.
     pub fn take_reply(&mut self) -> Option<Message> {
-        self.reply_to.take_if(|_| self.editing.is_none())
+        if self.editing.is_some() {
+            return None;
+        }
+        let waits = std::mem::take(&mut self.drafts.reply);
+        let waits = (waits != 0).then(|| Message { id: waits, ..Message::default() });
+        self.reply_to.take().or(waits)
     }
 
     pub fn start_edit(
@@ -224,6 +237,9 @@ impl Rustgram {
             self.save_edit(id, message, text, cx);
             return;
         }
+        if self.suggest_send_change(cx) {
+            return;
+        }
         let silent = self.composer.read(cx).text().trim().is_empty();
         if silent && !self.passing_waits() {
             return;
@@ -246,14 +262,17 @@ impl Rustgram {
             return;
         }
         let count = self.passing_shown().len() + pieces;
+        // What is passed on never has an offer.
+        if self.suggest_refuses(id, count + usize::from(pieces == 0), cx) {
+            return;
+        }
         if !self.star_may_send(&[id], count, cx, move |this, _, cx| again(this, cx)) {
             return;
         }
         let text = self.composer.read(cx).written().trim();
         self.composer.update(cx, |input, cx| input.take(cx));
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         self.bar.after = 0;
-        self.drafts.reply = 0;
         let passed = self.passing_take();
         if let Some(waiting) = passed {
             if self.td.is_none() {

@@ -109,6 +109,7 @@ impl Rustgram {
         self.add_demo_badges();
         self.linked.insert(101, model::DEMO_COMMENTS);
         self.add_demo_letters();
+        self.suggest_demo();
         self.make_up_effects();
         crate::people::tints::make_up(3);
         // `--free` is somebody without Premium.
@@ -148,6 +149,9 @@ impl Rustgram {
             self.selected = None;
             self.chats_demo_loading();
             self.rebuild();
+        }
+        if let Some(id) = self.selected {
+            self.ad_load(id, cx);
         }
         cx.notify();
     }
@@ -320,6 +324,7 @@ impl Rustgram {
         self.add_demo_posts();
         self.add_demo_shared();
         self.premium_demo();
+        self.ad_demo();
         self.business_demo(cx);
     }
 
@@ -642,6 +647,7 @@ impl Rustgram {
         let reply_to = reply_to.or_else(|| self.replied(id, None).and_then(away));
         let reply = reply_to.map(|message| self.quote_in_demo(&message));
         let thread = self.thread.as_ref().filter(|t| t.chat == id).map_or(0, |t| t.root);
+        let offer = self.suggest_demo_offer(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let message = Message {
             id: chat.messages.last().map_or(1, |m| m.id + 1),
@@ -656,6 +662,7 @@ impl Rustgram {
             card,
             thread,
             effect: self.how.effect,
+            offer,
             ..Message::default()
         };
         if let Some(at) = self.how.at {

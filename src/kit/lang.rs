@@ -268,9 +268,13 @@ pub fn word(count: i32, key: &str) -> &'static str {
 
 /// The words that go with a number, which takes the place of `{count}`.
 pub fn tn(key: &str, count: i64, values: &[(&str, &str)]) -> String {
+    tn_as(key, count, &count.to_string(), values)
+}
+
+/// The same with the number written in another way
+pub fn tn_as(key: &str, count: i64, number: &str, values: &[(&str, &str)]) -> String {
     let text = find_plural(&chosen().langs, key, count).unwrap_or_else(|| missing(key));
-    let count = count.to_string();
-    fill(text, &[&[("count", count.as_str())][..], values].concat())
+    fill(text, &[&[("count", number)][..], values].concat())
 }
 
 #[cfg(test)]

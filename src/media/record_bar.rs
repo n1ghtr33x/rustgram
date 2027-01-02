@@ -601,12 +601,14 @@ impl Rustgram {
         let (cut, chat) = (current.cut(), current.chat);
         let mut current = self.drop_recording(current, cx);
         current.recorder.finish(cut);
-        let (reply_to, topic) = (self.reply_to.take(), self.topic(chat));
+        let (reply_to, topic) = (self.take_reply(), self.topic(chat));
         let replied = match self.td {
             Some(_) => self.replied(chat, reply_to.as_ref().map(|message| message.id)),
             None => reply_to.as_ref().map(|message| Replied::Here(message.id, None)),
         };
-        let root = thread_of(&topic);
+        // Another offer may stand over the field before the file is ready.
+        let offer = self.suggest_take(chat, cx);
+        let place = (chat, thread_of(&topic));
         cx.spawn(async move |this, cx| {
             let result = loop {
                 if let (_, Some(result)) = current.recorder.poll() {
@@ -614,7 +616,7 @@ impl Rustgram {
                 }
                 if let Some(error) = current.recorder.trouble.take() {
                     let _ = this.update(cx, |this, cx| {
-                        this.answer_back(chat, root, replied, cx);
+                        this.suggest_unsent(place, replied, offer, cx);
                         this.recording_back(current, &error, cx)
                     });
                     return;
@@ -625,20 +627,23 @@ impl Rustgram {
                 let recording = match result {
                     Ok(Some(recording)) => recording,
                     // Nothing goes, so what it was to answer is chosen still.
-                    Ok(None) => return this.answer_back(chat, root, replied, cx),
+                    Ok(None) => return this.suggest_unsent(place, replied, offer, cx),
                     Err(error) => {
-                        this.answer_back(chat, root, replied, cx);
+                        this.suggest_unsent(place, replied, offer, cx);
                         return this.recording_failed(&error, cx);
                     }
                 };
                 let Current { how, once, thread, .. } = current;
                 let before = std::mem::replace(&mut this.how, how);
                 if this.td.is_some() {
-                    this.post_recording(chat, recording, topic, replied, once, cx);
+                    this.post_recording(chat, recording, topic, (replied, offer), once, cx);
                 } else {
                     // It belongs where it was recorded.
                     let shown = std::mem::replace(&mut this.thread, thread);
+                    let now = this.suggest.take(chat);
+                    this.suggest.put(chat, offer);
                     this.add_demo_recording(chat, recording, reply_to, cx);
+                    this.suggest.put(chat, now);
                     this.thread = shown;
                     this.rebuild();
                 }
