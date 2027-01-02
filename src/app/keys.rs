@@ -1467,7 +1467,8 @@ impl Rustgram {
     /// The arrow up in an empty field edits the last message: keyPressEvent
     /// of history_widget.cpp.
     fn key_edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.editing.is_some() || self.reply_to.is_some() || self.log_shown().is_some();
+        let answers = self.reply_to.is_some() || self.passing_away().is_some();
+        let busy = self.editing.is_some() || answers || self.log_shown().is_some();
         if busy || !self.can_write() || !self.composer.read(cx).text().is_empty() {
             return false;
         }

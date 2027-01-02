@@ -282,9 +282,11 @@ pub fn reply_bar(
         false => &message.sender,
     };
     let words = veiled_text(&message.covered(), own);
-    field_bar(name, title, words, picture, scale, cx, |this, cx| {
-        this.cancel_edit(cx);
-        if this.reply_to.take().is_none() {
+    field_bar(name, title, words, picture, scale, cx, move |this, cx| {
+        // What is answered waits under the bar of what is edited.
+        if editing {
+            this.cancel_edit(cx);
+        } else if this.reply_to.take().is_none() {
             this.passing_away_take();
         }
         cx.notify();

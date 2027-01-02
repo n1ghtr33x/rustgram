@@ -116,8 +116,14 @@ fn next(nameless: bool, bare: bool, captions: usize) -> (bool, bool) {
     }
 }
 
+/// Whether a message of `from` is one of the chat and the topic where it is
+/// answered
+fn at_home(from: i64, message: &Message, (chat, root): (i64, i64)) -> bool {
+    from == chat && (root == 0 || message.thread == root)
+}
+
 impl Rustgram {
-    fn passing_key(&self) -> Option<(i64, i64)> {
+    pub fn passing_key(&self) -> Option<(i64, i64)> {
         let chat = self.selected.filter(|_| self.can_write())?;
         Some((chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
     }
@@ -162,6 +168,24 @@ impl Rustgram {
         let Some(from) = self.selected else { return };
         self.ask_forward(Parcel { from, messages: vec![message], nameless: false, may_hide: false }, window, cx);
         self.passing.answers = true;
+    }
+
+    /// The chat or the topic where it is answered was chosen and is open: its own
+    /// messages are answered there as usual.
+    pub fn passing_answers(
+        &mut self,
+        place: (i64, i64),
+        (from, message): (i64, Message),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if at_home(from, &message, place) {
+            return self.start_reply(message, window, cx);
+        }
+        self.cancel_edit(cx);
+        // Nor does the answer of the draft come later in its place.
+        (self.reply_to, self.drafts.reply) = (None, 0);
+        self.passing.away.insert(place, (from, message));
     }
 
     /// The message of another chat that is answered in the open one
@@ -400,15 +424,13 @@ impl Rustgram {
         }
         let bare = bare && parcel.nameless;
         let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            match parcel.messages.first() {
-                Some(message) if answers => {
-                    this.cancel_edit(cx);
-                    this.reply_to = None;
-                    this.passing.away.insert((to, topic as i64), (parcel.from, message.clone()));
-                }
-                _ => drop(this.passing.waiting.insert((to, topic as i64), Waiting { parcel, bare })),
+            let (place, ours) = ((to, topic as i64), this.letters.is_ours(to));
+            match parcel.messages.first().map(|message| (parcel.from, message.clone())) {
+                Some(away) if answers && ours => drop(this.passing.away.insert(place, away)),
+                Some(away) if answers => this.passing_answers(place, away, window, cx),
+                _ => drop(this.passing.waiting.insert(place, Waiting { parcel, bare })),
             }
-            if this.letters.is_ours(to) {
+            if ours {
                 // chooseMonoforumSublist: they wait for whom they go to.
                 return this.ask_talks(to, window, cx);
             }
@@ -613,6 +635,13 @@ mod tests {
 
     fn message(id: i64, sender: &str) -> Message {
         Message { id, sender_id: sender.len() as i64, sender: sender.into(), ..Message::default() }
+    }
+
+    #[test]
+    fn a_chat_answers_its_own_messages_as_usual() {
+        let in_topic = Message { thread: 7, ..message(5, "Аня") };
+        assert!(at_home(1, &in_topic, (1, 0)) && at_home(1, &in_topic, (1, 7)));
+        assert!(!at_home(1, &in_topic, (1, 8)) && !at_home(1, &in_topic, (2, 0)) && !at_home(1, &in_topic, (2, 7)));
     }
 
     #[test]
