@@ -370,8 +370,11 @@ impl Rustgram {
     pub fn business_auto_follow(&mut self) {
         let Some(Draft { now: Form::Auto(auto), .. }) = &self.business.draft else { return };
         let Some(id) = self.business_reply_of(auto.kind()).map(|reply| reply.id) else { return };
-        if let Some(Draft { now: Form::Auto(auto), .. }) = &mut self.business.draft {
-            auto.shortcut = id;
+        if let Some(Draft { now: Form::Auto(auto), error, .. }) = &mut self.business.draft
+            && std::mem::replace(&mut auto.shortcut, id) != id
+        {
+            // There was nothing to send, and now there is.
+            *error = None;
         }
     }
 
