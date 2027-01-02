@@ -431,4 +431,53 @@ mod tests {
         assert_eq!(word(21), "21 участник");
         assert_eq!(word(0), "группа");
     }
+
+    /// Offline: what `open_base` and `vault::plan` rely on. A base opens with
+    /// its own key only, for one without a key that is an empty one, and a key
+    /// that does not fit leaves it as it is and TDLib ready for the next one.
+    /// The number of the application is made up, and nobody signs in.
+    #[test]
+    fn a_base_opens_with_its_own_key_only() {
+        const KEY: &str = "S0VZS0VZ";
+        let folder = std::env::temp_dir().join(format!("rustgram-base-{}", std::process::id()));
+        let is = |update: Option<Update>, state: &AuthorizationState| {
+            matches!(update, Some(Update::AuthorizationState(update)) if update.authorization_state == *state)
+        };
+        // Whether a client that opens the base `name` can do that with these keys, one after another
+        let open = |name: &str, keys: &[&str]| {
+            let client = tdlib_rs::create_client();
+            let mut updates = listen(client);
+            let path = |part: &str| folder.join(name).join(part).to_string_lossy().into_owned();
+            futures::executor::block_on(async {
+                functions::set_log_verbosity_level(0, client).await.unwrap();
+                while !is(updates.next().await, &AuthorizationState::WaitTdlibParameters) {}
+                // It is answered as soon as the base is open.
+                thread::spawn(move || {
+                    let none = Some(tdlib_rs::enums::NetworkType::None);
+                    futures::executor::block_on(functions::set_network_type(none, client))
+                });
+                let mut fits = Vec::new();
+                for key in keys {
+                    let (db, files) = (path("db"), path("files"));
+                    let (hash, language, device) = ("0".repeat(32), "en".into(), "test".into());
+                    let answer = functions::set_tdlib_parameters(
+                        true, db, files, key.to_string(), true, true, true, true,
+                        1, hash, language, device, String::new(), "1".into(), client,
+                    );
+                    let answer = answer.await;
+                    // The words that `open_base` looks for
+                    assert!(answer.as_ref().err().is_none_or(|error| error.message.contains("encryption key")));
+                    fits.push(answer.is_ok());
+                }
+                functions::close(client).await.unwrap();
+                while !is(updates.next().await, &AuthorizationState::Closed) {}
+                fits
+            })
+        };
+        assert_eq!(open("plain", &[""]), [true]);
+        assert_eq!(open("plain", &[KEY, ""]), [false, true]);
+        assert_eq!(open("encrypted", &[KEY]), [true]);
+        assert_eq!(open("encrypted", &["", "V1JPTkdX", KEY]), [false, false, true]);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
