@@ -96,7 +96,7 @@ impl Rustgram {
             CustomEmoji { emoji: "🚀".into(), media: Some(model::demo_stickers()[2].media()) },
         );
         self.add_demo_transfer(cx);
-        self.add_demo_media();
+        self.add_demo_media(cx);
         self.add_demo_effects(cx);
         self.add_demo_bots(cx);
         self.add_demo_stars();
@@ -414,8 +414,10 @@ impl Rustgram {
     /// picture sent as a file that has not come, one with a long caption, those
     /// that are seen or heard once, a film with chapters, what is said, and a
     /// film that may not be saved.
-    fn add_demo_media(&mut self) {
+    fn add_demo_media(&mut self, cx: &mut Context<Self>) {
         const CHAT: i64 = 9230;
+        // The same film under another number, which is looked at only once
+        const SECRET: i32 = 9233;
         let mut chat = model::Chat::new(CHAT, ChatKind::Private, "Лена Соколова");
         (chat.loaded, chat.complete, chat.start) = (true, true, 0);
         chat.status = "был(а) недавно".into();
@@ -433,6 +435,12 @@ impl Rustgram {
         });
         // As TDLib gives them: nothing but the blurred copy is there before.
         let covered = Some(Media { file: 0, thumb: 0, ..model::demo_media(MediaKind::Photo) });
+        let clip = Some(crate::telegram::model::Clip { file: SECRET, seconds: 3 });
+        let secret = Some(Media { file: 0, thumb: 0, full: 0, motion: Some(SECRET), clip, ..model::demo_media(MediaKind::Gif) });
+        crate::media::autoplay::sized(cx.entity_id(), SECRET, 0, true);
+        if let Some(film) = self.files.get(&6).cloned() {
+            std::rc::Rc::make_mut(&mut self.files).insert(SECRET, film);
+        }
         // An album behind a link, and an article with pictures
         let still = Media { clip: None, motion: None, kind: MediaKind::Photo, ..model::demo_media(MediaKind::Video) };
         let page = |url: &str, more: Vec<Media>| crate::messages::previews::Page {
@@ -457,6 +465,7 @@ impl Rustgram {
             Message { media: media(MediaKind::Video), text: chapters.into(), entities: times.collect(), ..Message::default() },
             Message { media: covered.clone(), vanishes: true, ..Message::default() },
             Message { media: covered, vanishes: true, ..Message::default() },
+            Message { media: secret, vanishes: true, ..Message::default() },
             Message { card: voice(false), vanishes: true, ..Message::default() },
             Message { media: media(MediaKind::Circle), vanishes: true, ..Message::default() },
             Message { card: voice(true), vanishes: true, out: true, ..Message::default() },

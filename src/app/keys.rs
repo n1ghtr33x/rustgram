@@ -1671,6 +1671,8 @@ impl Rustgram {
 
     pub fn box_put(&mut self, files: Boxed) {
         files.put(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price);
+        // It could be sold there; what Telegram says of the chat comes later.
+        self.stars.sells.extend(self.selected.filter(|_| self.stars.price > 0));
     }
 
     /// Takes all that the message has, so that nothing of it goes with the next

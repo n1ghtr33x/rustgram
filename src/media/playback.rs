@@ -506,6 +506,8 @@ pub fn overlay(
     let silent = autoplay::state(account, context.chat, message).filter(|_| film && player.is_none());
     // GIFs and round messages move where they are, unless that is turned off.
     let still = !film && !context.moves(message, kind, clip.file);
+    // One that vanishes is looked at only in the viewer.
+    let secret = kind == MediaKind::Gif && autoplay::vanishes(account, clip.file);
     let status = match (&transfer, player, &silent) {
         (Some((done, total)), ..) if !film => Some(model::transferred(*done, *total)),
         (_, Some(player), _) => {
@@ -523,7 +525,7 @@ pub fn overlay(
         // The cross goes with the arc, as in Gif::draw.
         None if !film && transfer.is_some() => Some("history_file_cancel"),
         None if silent.is_some() || (loaded && !film && !still) => None,
-        None if film || loaded => Some("history_file_play"),
+        None if film || loaded || secret => Some("history_file_play"),
         None => Some("history_file_download"),
     };
     // A part of a film that is not here yet (waitingShown)
@@ -531,7 +533,7 @@ pub fn overlay(
     let view = context.view.clone();
     let action = if kind == MediaKind::Gif { Action::Load } else { Action::Play };
     // A GIF that does not play by itself begins and stops with a click.
-    let clicked = kind == MediaKind::Gif && !context.alone(kind, clip.file);
+    let clicked = kind == MediaKind::Gif && !secret && !context.alone(kind, clip.file);
     div()
         .id(("video", message as u64))
         .absolute()
@@ -637,7 +639,7 @@ pub fn overlay(
                         }
                     })
                 }
-                MediaKind::Gif if !loaded => el.on_click(presser(context, message, clip.file, action)),
+                MediaKind::Gif if !loaded && !secret => el.on_click(presser(context, message, clip.file, action)),
                 MediaKind::Video | MediaKind::Gif => el.on_click(viewing(context, message)),
                 _ => el.on_click(presser(context, message, clip.file, action)),
             }

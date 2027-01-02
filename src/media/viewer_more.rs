@@ -268,7 +268,7 @@ impl Rustgram {
     /// Where the user is: what comes as an answer when this has changed opens
     /// nothing in front of what is done there.
     pub fn whereabouts(&self) -> impl PartialEq + use<> {
-        let viewer = self.viewer.as_ref().map(|viewer| viewer.born);
+        let viewer = self.viewer.as_ref().map(|viewer| (viewer.born, viewer.at, viewer.shot().media.file));
         (self.selected, viewer, self.dialog.is_some(), crate::app::lock::on())
     }
 
@@ -356,7 +356,7 @@ impl Rustgram {
     pub(super) fn viewer_set_main(&mut self, shot: &Shot, cx: &mut Context<Self>) {
         let (peer, mine, _) = self.viewer_whose(shot.chat);
         let (chat, message, file) = (shot.chat, shot.message, shot.media.full);
-        let Some(client) = self.client() else { return self.profile_photo_moves(chat, message, true, cx) };
+        let Some(client) = self.client() else { return self.profile_photo_moves(chat, (message, file), true, cx) };
         let path = self.files.get(&file).map(|path| path.to_string_lossy().into_owned());
         cx.spawn(async move |this, cx| {
             let lacks = |words: &'static str| types::Error { code: 404, message: t(words).into() };
@@ -376,7 +376,7 @@ impl Rustgram {
                 (Ok(photo), false) => functions::set_chat_photo(peer, Some(photo), client).await,
             };
             let _ = this.update(cx, |this, cx| match done {
-                Ok(()) => this.profile_photo_moves(chat, message, true, cx),
+                Ok(()) => this.profile_photo_moves(chat, (message, file), true, cx),
                 Err(error) => this.viewer_refused(error, cx),
             });
         })
@@ -387,7 +387,7 @@ impl Rustgram {
     fn viewer_delete_photo(&mut self, shot: &Shot, cx: &mut Context<Self>) {
         let (peer, mine, _) = self.viewer_whose(shot.chat);
         let (chat, message, file) = (shot.chat, shot.message, shot.media.full);
-        let Some(client) = self.client() else { return self.profile_photo_moves(chat, message, false, cx) };
+        let Some(client) = self.client() else { return self.profile_photo_moves(chat, (message, file), false, cx) };
         cx.spawn(async move |this, cx| {
             let done = match mine {
                 true => match own_photo(peer, message, file, client).await {
@@ -399,7 +399,7 @@ impl Rustgram {
                 false => functions::set_chat_photo(peer, None, client).await,
             };
             let _ = this.update(cx, |this, cx| match done {
-                Ok(()) => this.profile_photo_moves(chat, message, false, cx),
+                Ok(()) => this.profile_photo_moves(chat, (message, file), false, cx),
                 Err(error) => this.viewer_refused(error, cx),
             });
         })
@@ -421,9 +421,13 @@ impl Rustgram {
     /// More photos of a profile have come: those that are leafed through go
     /// on with them. Returns whether they are still leafed through.
     pub fn viewer_adds_photos(&mut self, chat: i64, more: Vec<Shot>) -> bool {
-        let Some(viewer) = self.viewer.as_mut().filter(|viewer| viewer.shot().chat == chat && viewer.shot().message < 0) else {
-            return false;
+        // They were opened anew if these are there already: that asks for its own.
+        let follow = |viewer: &&mut Viewer| {
+            let (last, next) = (viewer.shots.last(), more.first());
+            last.zip(next).is_none_or(|(last, next)| next.message < last.message)
         };
+        let viewer = self.viewer.as_mut().filter(|viewer| viewer.shot().chat == chat && viewer.shot().message < 0);
+        let Some(viewer) = viewer.filter(follow) else { return false };
         let mut all = viewer.shots.to_vec();
         all.extend(more);
         viewer.shots = Rc::new(all);
@@ -432,18 +436,19 @@ impl Rustgram {
 
     /// A photo has become the first of its profile, or has gone from there:
     /// they are numbered by their places.
-    fn profile_photo_moves(&mut self, chat: i64, message: i64, first: bool, cx: &mut Context<Self>) {
+    fn profile_photo_moves(&mut self, chat: i64, photo: (i64, i32), first: bool, cx: &mut Context<Self>) {
         self.notify_user(t(if first { "own_photo_is_main" } else { "own_photo_is_deleted" }).into(), cx);
         if let Some(profile) = self.profile.as_mut().filter(|profile| [profile.peer, profile.user].contains(&chat)) {
-            reorder(&mut profile.photos, message, first, 0);
+            reorder(&mut profile.photos, photo, first, 0);
         }
         // What is leafed through now has the old places, also without an open
         // profile: by its place a photo is the main one there. The only photo
         // is deleted after its viewer has closed.
         let viewer = self.viewer.as_mut().filter(|viewer| viewer.shot().chat == chat && viewer.shot().message < 0);
         if let Some(viewer) = viewer.filter(|viewer| first || viewer.shots.len() > 1) {
-            viewer.at = reorder(Rc::make_mut(&mut viewer.shots), message, first, viewer.at);
+            viewer.at = reorder(Rc::make_mut(&mut viewer.shots), photo, first, viewer.at);
             self.viewer_index();
+            self.viewer_strip_moved(cx);
         }
         cx.notify();
     }
@@ -515,16 +520,27 @@ fn loose(media: &Media) -> Shot {
 /// changed since it was loaded, so it is known by its file. There is none
 /// only when Telegram has told so.
 async fn own_photo(user: i64, message: i64, file: i32, client: i32) -> Result<Option<i64>, types::Error> {
-    let from = (-message - 1 - 10).max(0) as i32;
-    let ChatPhotos::ChatPhotos(found) = functions::get_user_profile_photos(user, from, 30, client).await?;
     let same = |photo: &&types::ChatPhoto| photo.sizes.iter().any(|size| size.photo.id == file);
-    Ok(found.photos.iter().find(same).map(|photo| photo.id))
+    // Near its old place first, and then everywhere
+    let (mut from, mut near) = ((-message - 1 - 10).max(0) as i32, true);
+    loop {
+        let ChatPhotos::ChatPhotos(found) = functions::get_user_profile_photos(user, from, 50, client).await?;
+        let photo = found.photos.iter().find(same).map(|photo| photo.id);
+        if photo.is_some() || !near && found.photos.is_empty() {
+            return Ok(photo);
+        }
+        from = if near { 0 } else { from + found.photos.len() as i32 };
+        near = false;
+    }
 }
 
 /// Puts a photo at the front, or takes it out, and numbers all of them anew.
+/// Its place may be another one than when that was asked for, its file is not.
 /// Returns where the one at `shown` is then, or what has come in its place.
-fn reorder(photos: &mut Vec<Shot>, message: i64, first: bool, shown: usize) -> usize {
-    let Some(from) = photos.iter().position(|shot| shot.message == message) else { return shown };
+fn reorder(photos: &mut Vec<Shot>, (message, file): (i64, i32), first: bool, shown: usize) -> usize {
+    let same = |shot: &Shot| shot.media.full == file;
+    let there = photos.iter().position(|shot| shot.message == message && same(shot));
+    let Some(from) = there.or_else(|| photos.iter().position(same)) else { return shown };
     let photo = photos.remove(from);
     if first {
         photos.insert(0, photo);
@@ -586,21 +602,22 @@ mod tests {
             title: message.to_string(),
             date: 0,
             caption: String::new(),
-            media: crate::telegram::model::demo_media(MediaKind::Photo),
+            media: Media { full: -message as i32 * 10, ..demo_media(MediaKind::Photo) },
             vanishes: false,
         };
         let look = |photos: &[Shot]| photos.iter().map(|shot| (shot.message, shot.title.clone())).collect::<Vec<_>>();
         let mut photos = vec![shot(-1), shot(-2), shot(-3)];
         // The one that is shown stays so, wherever it goes.
-        let place = |message, first, shown| reorder(&mut photos.clone(), message, first, shown);
+        let place = |message, first, shown| reorder(&mut photos.clone(), (message, -message as i32 * 10), first, shown);
         assert_eq!([0, 1, 2].map(|shown| place(-2, true, shown)), [1, 0, 2]);
         assert_eq!([0, 1, 2].map(|shown| place(-2, false, shown)), [0, 1, 1]);
         assert_eq!(place(-3, false, 2), 1);
-        assert_eq!(reorder(&mut photos, -3, true, 2), 0);
+        assert_eq!(reorder(&mut photos, (-3, 30), true, 2), 0);
         assert_eq!(look(&photos), [(-1, "-3".into()), (-2, "-1".into()), (-3, "-2".into())]);
-        reorder(&mut photos, -2, false, 0);
+        // It was the first when that was asked for, and is known by its file.
+        reorder(&mut photos, (-1, 10), false, 0);
         assert_eq!(look(&photos), [(-1, "-3".into()), (-2, "-2".into())]);
-        assert_eq!((reorder(&mut photos, -9, false, 1), photos.len()), (1, 2));
+        assert_eq!((reorder(&mut photos, (-1, 90), false, 1), photos.len()), (1, 2));
     }
 
     #[test]

@@ -197,6 +197,7 @@ pub fn vanishes(content: &MessageContent) -> bool {
     match content {
         MessageContent::MessagePhoto(m) => m.is_secret,
         MessageContent::MessageVideo(m) => m.is_secret,
+        MessageContent::MessageAnimation(m) => m.is_secret,
         MessageContent::MessageVideoNote(m) => m.is_secret,
         _ => false,
     }

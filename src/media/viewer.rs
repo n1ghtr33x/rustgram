@@ -236,6 +236,8 @@ pub struct Viewer {
     pub(super) flip: (bool, bool),
     pub(super) made: Option<Made>,
     spun: RefCell<Option<Spun>>,
+    /// The GIF that vanishes of which a picture was seen last
+    watched: Cell<i64>,
     /// What is being made
     making: Option<MadeKey>,
     /// A video takes the whole screen
@@ -263,6 +265,11 @@ pub struct Viewer {
 impl Viewer {
     pub fn shows(&self, chat: i64, message: i64) -> bool {
         self.shots.get(self.at).is_some_and(|s| s.chat == chat && s.message == message)
+    }
+
+    /// Whether it is one of those that are leafed through
+    pub fn holds(&self, chat: i64, message: i64) -> bool {
+        self.shots.iter().any(|shot| (shot.chat, shot.message) == (chat, message))
     }
 
     /// Whether there is something to leaf to, back and on
@@ -648,6 +655,7 @@ impl Rustgram {
             flip: (false, false),
             made: None,
             spun: RefCell::default(),
+            watched: Cell::default(),
             making: None,
             full: false,
             restore: false,
@@ -871,8 +879,9 @@ impl Rustgram {
     /// Returns whether there was a picture to go to.
     pub fn leaf(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
         let Some(viewer) = &mut self.viewer else { return false };
-        let Some(at) = viewer.at.checked_add_signed(step).filter(|at| *at < viewer.shots.len())
-        else {
+        let Some(at) = viewer.at.checked_add_signed(step).filter(|at| *at < viewer.shots.len()) else {
+            // The search may have stopped among files that are no pictures.
+            self.viewer_load(cx);
             return false;
         };
         viewer.at = at;
@@ -1584,6 +1593,14 @@ impl Rustgram {
             });
         }
         let gif = self.viewer_gif(viewer, cx);
+        // Nothing else tells that a GIF is seen: it has no player and is not made.
+        let (chat, message, vanishes) = (viewer.shot().chat, viewer.shot().message, viewer.shot().vanishes);
+        if vanishes && gif.is_some() && viewer.watched.replace(message) != message {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.has_opened(chat, message, cx));
+            });
+        }
         // Nothing here changes it, so the pieces can share it.
         let cx = &*cx;
         let scale = window.scale_factor();

@@ -145,9 +145,9 @@ impl Rustgram {
             // Only if it is still in front of the user.
             let wanted = match (&self.story, &self.viewer) {
                 (Some(story), _) => story.shows(chat, message),
-                (None, Some(viewer)) => viewer.shows(chat, message),
+                (None, Some(viewer)) if self.viewer_covers() || viewer.holds(chat, message) => viewer.shows(chat, message),
                 // Or among the shared media, which have a window of their own too
-                (None, None) => {
+                (None, _) => {
                     self.selected == Some(chat) || self.profile.as_ref().is_some_and(|profile| profile.peer == chat)
                 }
             };

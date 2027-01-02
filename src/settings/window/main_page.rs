@@ -307,6 +307,8 @@ impl Rustgram {
         let Some(client) = self.client() else {
             return self.view(crate::media::viewer_more::made_up_photos(me, &title), -1, window, cx);
         };
+        let place = |this: &Self| (this.whereabouts(), this.settings.as_ref().map(|settings| settings.page));
+        let asked = place(self);
         cx.spawn_in(window, async move |this, cx| {
             // All of them, 50 at a time: the first ones are shown at once.
             let mut from = 0;
@@ -326,9 +328,9 @@ impl Rustgram {
                 };
                 let shots: Vec<Shot> = found.photos.iter().enumerate().filter_map(shot).collect();
                 let goes_on = this.update_in(cx, |this, window, cx| match shots.first().map(|shot| shot.message) {
-                    // The settings may be closed by now.
+                    // The user may be elsewhere by now.
                     Some(first) if from == 0 => {
-                        let wanted = this.settings.is_some();
+                        let wanted = place(this) == asked;
                         if wanted {
                             this.view(shots, first, window, cx);
                         }

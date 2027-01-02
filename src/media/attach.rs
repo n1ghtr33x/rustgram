@@ -418,6 +418,7 @@ impl Rustgram {
         }
         // The box belongs to the chat it was opened in, or to the story.
         let place = self.attach_place();
+        let known: Vec<u64> = self.photos.iter().map(|photo| photo.number).collect();
         if let Some(watching) = &mut self.story {
             watching.busy = true;
         }
@@ -435,7 +436,9 @@ impl Rustgram {
                 if let Some(watching) = &mut this.story {
                     watching.busy = false;
                 }
-                if this.attach_place() != place {
+                // Nor does it outlive the box that it was added to.
+                let gone = !known.is_empty() && this.photos.iter().all(|photo| !known.contains(&photo.number));
+                if gone || this.attach_place() != place {
                     return;
                 }
                 for result in results {

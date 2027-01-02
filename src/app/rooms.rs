@@ -1027,8 +1027,6 @@ impl Rustgram {
         }
         if !files.photos.is_empty() {
             self.box_put(files);
-            // It could be sold there; what Telegram says of the chat comes later.
-            self.stars.sells.extend(self.selected.filter(|_| self.stars.price > 0));
             self.caption.update(cx, |field, cx| field.put(&caption, cx));
             window.focus(&self.caption.read(cx).focus_handle(cx), cx);
         }

@@ -337,7 +337,8 @@ pub fn message_menu(
             ));
         }
     }
-    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && !veiled) {
+    let saves = !veiled && !menu.kept && !message.vanishes;
+    if let Some(gif) = message.media.clone().filter(|media| media.kind == MediaKind::Gif && saves) {
         let words = t("own_save_the_gif");
         items.push(menu_item("save-gif", "menu_gif", words, scale).on_click(cx.listener(
             move |this, _, _, cx| {
