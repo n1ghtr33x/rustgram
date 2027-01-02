@@ -628,6 +628,7 @@ impl Rustgram {
             }
             Update::DeleteMessages(u) if u.is_permanent => {
                 self.end_invitation(u.chat_id, &u.message_ids, cx);
+                self.forget_talks(u.chat_id, &u.message_ids, cx);
                 let gone = self
                     .playing
                     .borrow()

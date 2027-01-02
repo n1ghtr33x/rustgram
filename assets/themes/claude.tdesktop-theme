@@ -233,6 +233,7 @@ groupCallForceMuted3: #d5645a;
 groupCallForceMutedBar1: #d5645a;
 groupCallForceMutedBar2: #b0687a;
 groupCallForceMutedBar3: #c08a5e;
+callBarBg: windowBgActive;
 callBarBgMuted: dialogsUnreadBgMuted;
 // The voices of a group call
 groupCallMemberActiveStatus: #6fae73;

@@ -7,7 +7,7 @@ use crate::{
     kit::{anim, emoji, lang::t, theme::c},
     media::motion,
     stickers::{
-        panel::{EMOJI_COLUMNS, EmojiRow, INNER, StickerRow, add_rows},
+        panel::{CATEGORIES, EMOJI_COLUMNS, EmojiRow, INNER, StickerRow, add_rows},
         panel_find::{all_emoji, want},
     },
     telegram::{
@@ -103,17 +103,7 @@ impl Editor {
     pub(super) fn stickers_ask(&mut self, cx: &mut Context<Self>) {
         let Some(owner) = self.owner.upgrade().filter(|_| !self.picker.asked) else { return };
         self.picker.asked = true;
-        let names = [
-            ("", t("lng_recent_stickers")),
-            ("", t("lng_emoji_category1")),
-            ("", t("lng_emoji_category2")),
-            ("", t("lng_emoji_category3")),
-            ("", t("lng_emoji_category4")),
-            ("", t("lng_emoji_category5")),
-            ("", t("lng_emoji_category6")),
-            ("", t("lng_emoji_category7")),
-        ];
-        let (faces, _) = all_emoji(&owner.read(cx).recent_emoji(), &names);
+        let (faces, _) = all_emoji(&owner.read(cx).recent_emoji(), &CATEGORIES);
         self.picker.face_list.reset(faces.len());
         self.picker.faces = Rc::new(faces);
         let Some(client) = owner.read(cx).client() else {
