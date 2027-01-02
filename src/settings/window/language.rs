@@ -78,7 +78,7 @@ impl Rustgram {
     /// LanguageBox::setupTop
     pub fn language_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let layout = &self.layout;
-        let shown = !layout.no_translate;
+        let (shown, chats) = (!layout.no_translate, !layout.no_translate_chat && self.may_have_status());
         let skip = translate::skipped(layout);
         let skip = match &skip[..] {
             [one] => tongue::name(one),
@@ -96,8 +96,14 @@ impl Rustgram {
                     this.change_layout(|layout| layout.no_translate = !layout.no_translate, cx)
                 }))
                 .into_any_element(),
+            toggle("translate-chats", t("lng_translate_settings_chat"), chats)
+                .on_click(cx.listener(|this, _, _, cx| match this.may_have_status() {
+                    true => this.change_layout(|layout| layout.no_translate_chat = !layout.no_translate_chat, cx),
+                    false => this.premium_needed("translation", t("lng_premium_summary_about_translation").into(), cx),
+                }))
+                .into_any_element(),
         ];
-        if shown {
+        if shown || chats {
             body.extend([
                 row("translate-to", t("own_translate_to"), to)
                     .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::TranslateTo, window, cx)))

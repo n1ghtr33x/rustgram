@@ -98,6 +98,8 @@ pub enum Page {
     Shortcuts,
     /// The stars of the user, or the Toncoins
     Stars { ton: bool },
+    /// What Telegram Premium gives, and its price
+    Premium,
     /// The search over all the others
     Search,
 }
@@ -139,13 +141,14 @@ impl Page {
             Self::Shortcuts => t("lng_settings_shortcuts"),
             Self::Stars { ton: false } => t("lng_settings_credits"),
             Self::Stars { ton: true } => t("lng_settings_currency"),
+            Self::Premium => t("lng_premium_summary_title"),
             Self::Search => t("lng_dlg_filter"),
         }
     }
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 30] = [
+        const NAMED: [Page; 31] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -176,6 +179,7 @@ impl Page {
             Page::Shortcuts,
             Page::Stars { ton: false },
             Page::Stars { ton: true },
+            Page::Premium,
         ];
         let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
         NAMED.into_iter().chain(rules).find(|page| page.title() == label)
@@ -437,6 +441,7 @@ impl Rustgram {
             Page::Language => self.load_spelling(cx),
             Page::Palette => self.load_narrow(window, cx),
             Page::Stars { ton } => self.star_open_page(ton, cx),
+            Page::Premium => self.premium_load(cx),
             Page::Interface => {
                 self.load_interface(cx);
                 self.load_narrow(window, cx);
