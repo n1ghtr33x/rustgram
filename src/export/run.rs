@@ -82,6 +82,20 @@ pub struct Done {
     pub missed: Vec<String>,
 }
 
+impl Done {
+    /// What is not there although the work was done to its end, with at most
+    /// `names` of the chats
+    pub fn gaps(&self, names: usize) -> Vec<String> {
+        let lost = (self.lost > 0).then(|| say("own_export_files_lost", &[("count", &self.lost)]));
+        let missed = (!self.missed.is_empty()).then(|| {
+            let shown = self.missed.iter().take(names).cloned().collect::<Vec<_>>().join(", ");
+            let rest = self.missed.len().saturating_sub(names);
+            say("own_export_chats_lost", &[("names", &if rest > 0 { format!("{shown} +{rest}") } else { shown })])
+        });
+        [lost, missed].into_iter().flatten().collect()
+    }
+}
+
 /// A line of the progress: its name, what stands at its end, and how far it is
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
@@ -153,8 +167,12 @@ fn guarded(message: Message, mut more: Map<String, Value>, timer: Option<i32>) -
     Entry { message, file, more }
 }
 
-/// The same, before it goes to the disk for a while
-fn bared(message: types::Message) -> types::Message {
+/// The same, before it goes to the disk for a while. What an answer quotes is
+/// never written, and it may come from a message that is not for copying.
+fn bared(mut message: types::Message) -> types::Message {
+    if let Some(enums::MessageReplyTo::Message(reply)) = &mut message.reply_to {
+        (reply.quote, reply.content) = (None, None);
+    }
     if !td::is_kept(&message) {
         return message;
     }
@@ -178,24 +196,45 @@ fn timer(raw: &types::Message) -> Option<i32> {
     })
 }
 
-/// A message as it is written. Those of the `old` group have their numbers
-/// before all of the new one.
-fn entry(mut raw: types::Message, this: &Rustgram, old: Option<i64>) -> Entry {
-    let (more, timer) = (json::more(&raw, &|id| this.chat_name(id)), timer(&raw));
+/// Both groups are one chat in an export, where the messages of the `old` one
+/// have their numbers before all of the new one. So does whatever leads there,
+/// but not what leads to another chat: AdjustMigrateMessageIds.
+fn shifted(raw: &mut types::Message, old: i64) {
+    use enums::MessageContent::{MessageGameScore, MessagePaymentSuccessful, MessagePinMessage};
     let chat = raw.chat_id;
+    // Zero is no message.
+    let shift = |to: i64, id: &mut i64| {
+        if to == old && *id != 0 {
+            *id -= SHIFT << 20;
+        }
+    };
+    shift(chat, &mut raw.id);
+    if let Some(enums::MessageReplyTo::Message(reply)) = &mut raw.reply_to
+        && reply.chat_id == old
+    {
+        shift(old, &mut reply.message_id);
+        reply.chat_id = chat;
+    }
+    match &mut raw.content {
+        MessagePinMessage(told) => shift(chat, &mut told.message_id),
+        MessageGameScore(told) => shift(chat, &mut told.game_message_id),
+        MessagePaymentSuccessful(told) => shift(told.invoice_chat_id, &mut told.invoice_message_id),
+        _ => {}
+    }
+}
+
+/// A message as it is written
+fn entry(mut raw: types::Message, this: &Rustgram, old: Option<i64>) -> Entry {
+    if let Some(old) = old {
+        shifted(&mut raw, old);
+    }
+    let (more, timer) = (json::more(&raw, &|id| this.chat_name(id)), timer(&raw));
     if matches!(raw.content, enums::MessageContent::MessagePinMessage(_)) {
         // Of no chat, so that the pinned message is not found and its words do
         // not stand here: it may be one that is not for copying.
         raw.chat_id = 0;
     }
-    let mut message = td::convert(&raw, &this.chats, &this.people);
-    if old == Some(chat) {
-        message.id -= SHIFT << 20;
-        if let Some(reply) = &mut message.reply {
-            reply.message_id -= SHIFT << 20;
-        }
-    }
-    guarded(message, more, timer)
+    guarded(td::convert(&raw, &this.chats, &this.people), more, timer)
 }
 
 /// From which message the next part is asked for, or nothing when there is no
@@ -1065,12 +1104,80 @@ mod tests {
         assert_eq!(with_ending("photo.jpg", Path::new("a/b.exe")), "photo.jpg.exe");
     }
 
+    fn text(text: &str) -> types::FormattedText {
+        types::FormattedText { text: text.into(), entities: Vec::new() }
+    }
+
+    fn answer(chat_id: i64, message_id: i64, quote: Option<types::TextQuote>, content: Option<enums::MessageContent>) -> enums::MessageReplyTo {
+        enums::MessageReplyTo::Message(types::MessageReplyToMessage {
+            chat_id,
+            message_id,
+            quote,
+            checklist_task_id: 0,
+            origin: None,
+            origin_send_date: 0,
+            content,
+        })
+    }
+
+    /// 5 is the group of today, 4 the one that it was made of, and 3 another chat.
+    #[test]
+    fn only_what_leads_to_the_old_group_is_moved() {
+        use enums::MessageContent::{self as Content, MessageGameScore, MessagePaymentSuccessful, MessagePinMessage};
+        let (here, moved) = (7i64 << 20, (7i64 - SHIFT) << 20);
+        let of = |chat: i64, to: i64, content: Option<Content>| {
+            let mut raw = raw(9 << 20, chat, 9, 1, "x");
+            raw.reply_to = Some(answer(to, here, None, None));
+            raw.content = content.unwrap_or(raw.content);
+            shifted(&mut raw, 4);
+            let Some(enums::MessageReplyTo::Message(reply)) = raw.reply_to.clone() else { panic!() };
+            (number(raw.id), reply.chat_id, reply.message_id, json::more(&raw, &|_| String::new()))
+        };
+        let (id, chat, to, more) = of(4, 4, None);
+        assert_eq!((id, chat, to), (9 - SHIFT, 4, moved));
+        assert!(more.is_empty());
+        // An answer of the new group to the old one leads into the same export.
+        let (id, chat, to, more) = of(5, 4, None);
+        assert_eq!((id, chat, to), (9, 5, moved));
+        assert!(more.is_empty());
+        let (id, chat, to, more) = of(4, 3, None);
+        assert_eq!((id, chat, to), (9 - SHIFT, 3, here));
+        assert!(more.contains_key("reply_to_peer_id"));
+        assert_eq!(of(5, 5, None).2, here);
+
+        let pin = |id| MessagePinMessage(types::MessagePinMessage { message_id: id });
+        let score = MessageGameScore(types::MessageGameScore { game_message_id: here, game_id: 1, score: 3 });
+        let paid = |chat| {
+            MessagePaymentSuccessful(types::MessagePaymentSuccessful {
+                invoice_chat_id: chat,
+                invoice_message_id: here,
+                currency: "EUR".into(),
+                ..Default::default()
+            })
+        };
+        let told = |chat, content, key: &str| of(chat, chat, Some(content)).3[key].as_i64().unwrap();
+        for (chat, wanted) in [(4, 7 - SHIFT), (5, 7)] {
+            assert_eq!(told(chat, pin(here), "message_id"), wanted);
+            assert_eq!(told(chat, score.clone(), "game_message_id"), wanted);
+            assert_eq!(told(chat, paid(chat), "invoice_message_id"), wanted);
+        }
+        assert_eq!(told(4, paid(3), "invoice_message_id"), 7);
+        // The pinned message is not known.
+        assert_eq!(told(4, pin(0), "message_id"), 0);
+    }
+
     #[test]
     fn what_may_not_be_copied_is_not_there() {
         let mut raw = raw(7 << 20, 5, 9, 1_600_000_000, "a secret");
         raw.author_signature = "a secret".into();
         raw.can_be_saved = true;
         assert_eq!(bared(raw.clone()), raw);
+        // An answer to such a message may be copied, but not what it quotes.
+        let quote = types::TextQuote { text: text("a secret"), position: 0, is_manual: true };
+        raw.reply_to = Some(answer(5, 6 << 20, Some(quote), Some(raw.content.clone())));
+        let mut wanted = raw.clone();
+        wanted.reply_to = Some(answer(5, 6 << 20, None, None));
+        assert_eq!(bared(raw.clone()), wanted);
         raw.can_be_saved = false;
         // Neither in the file in between nor in what is written
         let message = Message { text: "a secret".into(), sender: "Аня".into(), ..td::convert(&raw, &[], &Default::default()) };

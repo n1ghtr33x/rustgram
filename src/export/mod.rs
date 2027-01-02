@@ -366,11 +366,11 @@ impl Rustgram {
                     let mut result = job.run(what).await;
                     let done = std::mem::take(&mut job.done);
                     drop(job);
-                    let whole = result.is_ok();
+                    let (whole, gaps) = (result.is_ok(), done.gaps(usize::MAX));
                     // Everything that was written is over by now, so nobody else has it.
                     if let Some(paper) = Arc::into_inner(paper) {
                         let paper = paper.into_inner().unwrap_or_else(PoisonError::into_inner);
-                        let closed = cx.background_executor().spawn(async move { paper.finish(whole) }).await;
+                        let closed = cx.background_executor().spawn(async move { paper.finish(whole, &gaps) }).await;
                         result = result.and(closed.map_err(Fail::Disk));
                     }
                     match result {
@@ -394,6 +394,7 @@ impl Rustgram {
         if !matches!(self.dialog, Some(Dialog::Export)) {
             // The line over the chat stays until somebody looks at it.
             let words = match &end {
+                End::Done(done, _) if !done.gaps(0).is_empty() => t("own_export_partly").to_string(),
                 End::Done(..) => t("lng_export_finished").to_string(),
                 End::Broken(words, _) => words.clone(),
             };
@@ -672,17 +673,11 @@ fn export_ended(end: &End) -> Div {
                 tf("lng_export_total_amount", &[("amount", &done.files.to_string())]),
                 tf("lng_export_total_size", &[("size", &model::file_size(done.bytes as i64))]),
             ];
-            let lost = (done.lost > 0).then(|| say("own_export_files_lost", &[("count", &done.lost)]));
-            let missed = (!done.missed.is_empty()).then(|| {
-                // A long list would be higher than the window.
-                let names = done.missed.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
-                let rest = done.missed.len().saturating_sub(10);
-                say("own_export_chats_lost", &[("names", &if rest > 0 { format!("{names} +{rest}") } else { names })])
-            });
             div()
                 .child(label(t("lng_export_finished")).font_weight(FontWeight::SEMIBOLD))
                 .children(total.map(|text| label(&text)))
-                .children([lost, missed].into_iter().flatten().map(|text| label(&text).pt(px(8.)).text_color(c("attentionButtonFg"))))
+                // A long list would be higher than the window.
+                .children(done.gaps(10).into_iter().map(|text| label(&text).pt(px(8.)).text_color(c("attentionButtonFg"))))
                 .child(quiet(place.to_string_lossy().into_owned()).pt(px(12.)))
         }
         End::Broken(words, place) => div()

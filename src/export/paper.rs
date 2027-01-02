@@ -310,8 +310,8 @@ impl Paper {
     }
 
     /// The contents, and what goes with them. Only now the folder is no longer
-    /// marked, if all of it is there.
-    pub fn finish(mut self, done: bool) -> io::Result<()> {
+    /// marked, if all of it is there. `gaps` tells what Telegram did not give.
+    pub fn finish(mut self, done: bool, gaps: &[String]) -> io::Result<()> {
         self.pile = None;
         // It was broken off in the middle.
         self.end(true)?;
@@ -333,15 +333,16 @@ impl Paper {
                 self.list_page(&Sheet { file: "chats", key: "chats", sign: "chats", title, about }, &chats)?;
             }
             self.sections += &before;
-            fs::write(self.root.join("export_results.html"), self.contents(done))?;
+            fs::write(self.root.join("export_results.html"), self.contents(done, gaps))?;
         }
         if done { fs::remove_file(self.root.join(UNFINISHED)) } else { Ok(()) }
     }
 
-    fn contents(&self, done: bool) -> String {
+    fn contents(&self, done: bool, gaps: &[String]) -> String {
         let mut html = page::opening(t("own_export_data"), "", None, "");
-        if !done {
-            let _ = write!(html, "<div class=\"warning\">{}</div>", escape(t("own_export_unfinished")));
+        let unfinished = (!done).then(|| t("own_export_unfinished"));
+        for words in unfinished.into_iter().chain(gaps.iter().map(String::as_str)) {
+            let _ = write!(html, "<div class=\"warning\">{}</div>", escape(words));
         }
         if let Some(me) = &self.me {
             let name = format!("{} {}", me.first, me.last);
@@ -459,7 +460,7 @@ mod tests {
             paper.end(false).unwrap();
         }
         assert_eq!((paper.files, paper.bytes), (4, 20));
-        paper.finish(true).unwrap();
+        paper.finish(true, &[]).unwrap();
         assert!(!root.join(UNFINISHED).exists() && !root.join(PART).exists());
         let result = read(root.join(RESULT));
         assert_eq!(result["contacts"]["list"][0]["first_name"], "A");
@@ -491,7 +492,7 @@ mod tests {
             paper.add((1..=page::PAGE as i64 + 1).map(|id| said(id, "раз")).collect()).unwrap();
             paper.lay(&[]).unwrap();
             assert!(root.join(super::super::pile::NAME).exists());
-            paper.finish(false).unwrap();
+            paper.finish(false, &[]).unwrap();
             assert!(root.join(UNFINISHED).exists() && !root.join(RESULT).exists());
             assert!(!root.join(super::super::pile::NAME).exists());
             // What is there can still be read.
@@ -513,7 +514,7 @@ mod tests {
         let mut paper = Paper::begin(&place, "Stopped", true, true, true).unwrap();
         let root = paper.root().to_path_buf();
         paper.lay(&[]).unwrap();
-        paper.finish(false).unwrap();
+        paper.finish(false, &[]).unwrap();
         assert!(root.join(UNFINISHED).exists());
         for gone in [PART, BROKEN, RESULT, "messages.html", super::super::pile::NAME] {
             assert!(!root.join(gone).exists(), "{gone}");
@@ -526,6 +527,23 @@ mod tests {
         // Where the chosen folder is no longer there, nothing is made.
         assert!(Paper::begin(&place.join("gone"), "Export", true, true, true).is_err());
         assert!(!place.join("gone").exists());
+        fs::remove_dir_all(&place).unwrap();
+    }
+
+    #[test]
+    fn what_telegram_did_not_give_is_on_the_first_page() {
+        let place = place("gaps");
+        let done = crate::export::run::Done { lost: 2, missed: vec!["<Чат>".into(), "B".into()], ..Default::default() };
+        let gaps = done.gaps(usize::MAX);
+        assert!(gaps.len() == 2 && gaps[1].contains("<Чат>, B") && done.gaps(1)[1].contains("<Чат> +1"));
+        assert!(crate::export::run::Done::default().gaps(9).is_empty());
+        let paper = Paper::begin(&place, "Export", true, false, false).unwrap();
+        let root = paper.root().to_path_buf();
+        paper.finish(true, &gaps).unwrap();
+        // It came to its end, and still says what is not there.
+        let first = fs::read_to_string(root.join("export_results.html")).unwrap();
+        assert!(!root.join(UNFINISHED).exists() && first.matches("class=\"warning\"").count() == 2);
+        assert!(first.contains("&lt;Чат&gt;, B"));
         fs::remove_dir_all(&place).unwrap();
     }
 
