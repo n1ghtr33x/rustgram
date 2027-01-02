@@ -246,7 +246,7 @@ impl Rustgram {
     /// The sticker over the colours, `side` large
     pub fn face_look(&self, back: Arc<RenderImage>, side: f32, scale: f32) -> Div {
         let Some(maker) = &self.faces.maker else { return div() };
-        let forum = self.chat(maker.whose.chat).is_some_and(|chat| chat.forum && chat.peer < 0);
+        let forum = maker.whose.group && self.chat(maker.whose.chat).is_some_and(|chat| chat.forum);
         // ForumUserpicRadiusMultiplier
         let round = px(side * if forum { 0.3 } else { 0.5 });
         let inner = side / std::f32::consts::SQRT_2;

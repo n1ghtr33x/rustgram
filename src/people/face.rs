@@ -325,7 +325,7 @@ impl Rustgram {
                 Ok(path) => {
                     let about = this.face_about(whose);
                     let chat = this.chat(whose.chat);
-                    let square = chat.is_some_and(|chat| chat.forum && chat.peer < 0);
+                    let square = whose.group && chat.is_some_and(|chat| chat.forum);
                     this.editor_open_face(path, (whose, about, square), window, cx)
                 }
                 Err(error) => {
