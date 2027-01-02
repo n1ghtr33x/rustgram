@@ -145,6 +145,7 @@ Recently found chats, slow mode and discussion groups are in `src/chats/recent.r
 
 Цитата части сообщения — в `src/messages/quotes.rs`: выделите текст и нажмите правую кнопку. Клавиши — в `src/app/keys.rs`: Ctrl+Tab и Alt+стрелки переключают чаты,
 Ctrl+1…8 папки или закреплённые чаты, Ctrl+9 архив, Ctrl+0 «Избранное», Ctrl+стрелки выбирают сообщение для ответа, Ctrl+L блокирует программу.
+Ctrl+S откладывает начатое сообщение вместе с фото, ответом и пересылкой и возвращает его. Средняя кнопка мыши включает в чате автопрокрутку (`src/kit/scroll_auto.rs`), «Ответить в другом чате» лежит в `src/messages/passing.rs`.
 Все сочетания показывает окно по клавише «?» (`src/app/legend.rs`), а меняет страница Настройки → «Сочетания клавиш» (`src/settings/window/shortcuts.rs`).
 Свои сочетания хранятся в `shortcuts-custom.txt` рядом с `layout.txt` (строка `клавиши = команды`), обычные для справки перечислены в `shortcuts-default.txt`.
 
