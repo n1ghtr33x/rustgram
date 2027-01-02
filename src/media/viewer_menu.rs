@@ -386,7 +386,11 @@ impl Rustgram {
             }
             Act::Copy => self.copy_shot(cx),
             Act::Sticker => self.viewer_make_sticker(window, cx),
-            Act::Stickers => self.viewer_stickers(shot.media.full, window, cx),
+            // Those of a film are known by the film, not by its picture.
+            Act::Stickers => {
+                let file = shot.media.clip.map_or(shot.media.full, |clip| clip.file);
+                self.viewer_stickers(file, window, cx)
+            }
             Act::Moment => self.viewer_share_moment(&shot, window, cx),
             Act::Main => self.viewer_set_main(&shot, cx),
             Act::Report => self.viewer_report_photo(&shot, window, cx),

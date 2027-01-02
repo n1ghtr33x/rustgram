@@ -569,12 +569,17 @@ impl Rustgram {
             self.close_dialog(window, cx);
             return self.notify_user(t("own_in_the_example_the_report").into(), cx);
         };
+        let asked_at = self.whereabouts();
         cx.spawn_in(window, async move |this, cx| {
             let answer = functions::report_video_message_advertisement(ad, option, client).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let text = match answer {
                     Ok(ReportSponsoredResult::OptionRequired(asked)) => {
-                        return this.ask(ask(asked.title, asked.options), window, cx);
+                        // The user may have gone elsewhere by now.
+                        if this.whereabouts() == asked_at {
+                            this.ask(ask(asked.title, asked.options), window, cx);
+                        }
+                        return;
                     }
                     Ok(ReportSponsoredResult::Ok) => t("own_the_report_is_sent").into(),
                     Ok(ReportSponsoredResult::AdsHidden) => t("lng_report_sponsored_hidden").into(),

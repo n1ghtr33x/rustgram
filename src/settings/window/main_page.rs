@@ -326,9 +326,13 @@ impl Rustgram {
                 };
                 let shots: Vec<Shot> = found.photos.iter().enumerate().filter_map(shot).collect();
                 let goes_on = this.update_in(cx, |this, window, cx| match shots.first().map(|shot| shot.message) {
+                    // The settings may be closed by now.
                     Some(first) if from == 0 => {
-                        this.view(shots, first, window, cx);
-                        true
+                        let wanted = this.settings.is_some();
+                        if wanted {
+                            this.view(shots, first, window, cx);
+                        }
+                        wanted
                     }
                     _ => this.viewer_adds_photos(me, shots),
                 });

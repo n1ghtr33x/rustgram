@@ -531,7 +531,7 @@ impl Rustgram {
         then: impl FnOnce(&mut Self, i64, Vec<Message>, Rights, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let Some(profile) = &self.profile else { return };
-        let peer = profile.peer;
+        let (peer, since) = (profile.peer, profile.since);
         // The newest one is the first in the section, and the last to be sent.
         let messages: Vec<_> = profile.shared.iter().rev().filter(|m| ids.contains(&m.id)).cloned().collect();
         if messages.is_empty() {
@@ -557,7 +557,12 @@ impl Rustgram {
                 rights.forward &= found.can_be_forwarded;
                 rights.copy &= found.can_be_copied;
             }
-            let _ = this.update_in(cx, |this, window, cx| then(this, peer, messages, rights, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The user may have closed them by now.
+                if this.profile.as_ref().is_some_and(|profile| profile.since == since) {
+                    then(this, peer, messages, rights, window, cx)
+                }
+            });
         })
         .detach();
     }
@@ -635,24 +640,28 @@ impl Rustgram {
         }
         if let Some(card) = message.card.as_ref().filter(|card| !matches!(card.kind, CardKind::Voice { .. })) {
             let file = card.file;
+            let here = self.files.get(&file);
             let (icon, words, action) = match () {
-                _ if self.files.contains_key(&file) => {
-                    ("menu_show_in_folder", t("lng_context_show_in_folder"), Action::Reveal)
-                }
+                _ if here.is_some() => ("menu_show_in_folder", t("lng_context_show_in_folder"), Action::Reveal),
                 // A press while it comes stops it.
                 _ if self.progress.contains_key(&file) => {
                     ("menu_cancel", t("lng_context_cancel_download"), Action::Load)
                 }
                 _ => ("menu_download", t("lng_media_download"), Action::Load),
             };
-            // AddSaveDocumentAction: a protected file is not offered to be saved.
-            if icon != "menu_download" || !self.is_file_kept(peer, id) {
+            // AddSaveDocumentAction: a protected file is not offered to be
+            // saved, and one that is only played lies in no folder.
+            let may = match action {
+                Action::Reveal => here.is_some_and(|path| self.may_reveal(peer, message, path)),
+                _ => icon != "menu_download" || !self.is_file_kept(peer, id),
+            };
+            if may {
                 let press: Press = Box::new(move |this, _, cx| this.press(peer, id, file, action, cx));
                 add("shared-file", icon, words, press);
             }
         }
         if own {
-            if !message.kept {
+            if !self.is_file_kept(peer, id) {
                 let ids = ids.clone();
                 let press: Press = Box::new(move |this, window, cx| this.media_forward(ids.clone(), window, cx));
                 add("shared-forward", "menu_forward", t("lng_context_forward_msg"), press);
@@ -1162,9 +1171,9 @@ impl Rustgram {
                             })),
                     )),
             )
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !this.media_click(id, event, cx) {
-                    this.press(chat, id, file, Action::Reveal, cx)
+                    this.file_press(chat, id, file, window, cx)
                 }
             }));
         self.media_marked(row, id, (FILE - 5. - 20., 4. + FILE - 5. - 20., SMALL_CHECK), scale, cx)
