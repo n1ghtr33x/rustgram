@@ -74,7 +74,8 @@ fn cost(changes: &[types::GiftUpgradePrice], first: i64, now: i64) -> (i64, Opti
 }
 
 /// Minutes and seconds, as on a clock
-fn clock(seconds: i64) -> String {
+pub(super) fn clock(seconds: i64) -> String {
+    let seconds = seconds.max(0);
     match seconds / 3600 {
         0 => format!("{}:{:02}", seconds / 60, seconds % 60),
         hours => format!("{hours}:{:02}:{:02}", seconds % 3600 / 60, seconds % 60),

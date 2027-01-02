@@ -5,12 +5,14 @@
 use super::{
     Page,
     deal::{Act, Ask, Sum},
+    rise::clock,
     shop::Thing,
     trade::typed,
 };
 use crate::{
     kit::{
         emoji,
+        field::field,
         input::TextInput,
         lang::{t, tf, tn},
         scroll,
@@ -88,15 +90,6 @@ fn place(active: &types::AuctionStateActive, total: i64) -> i32 {
 fn put(raised: bool, stars: i64) -> String {
     let key = if raised { "lng_auction_bid_increase" } else { "lng_auction_bid_place" };
     tf(key, &[("stars", &Sum::Stars(stars).text().unwrap_or_default())])
-}
-
-/// Hours, minutes and seconds: NiceCountdownText
-fn clock(seconds: i64) -> String {
-    let seconds = seconds.max(0);
-    match seconds / 3600 {
-        0 => format!("{}:{:02}", seconds / 60, seconds % 60),
-        hours => format!("{hours}:{:02}:{:02}", seconds % 3600 / 60, seconds % 60),
-    }
 }
 
 /// How long rounds are, with the words for one or for each of several
@@ -463,12 +456,12 @@ impl Rustgram {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(emoji::text(&big)))
                 .child(div().text_size(px(12.)).text_color(c("windowSubTextFg")).child(small))
         };
-        let field = bid.field.clone();
+        let typed_in = bid.field.clone();
         let smallest = block("gift-bid-least", format!("{STAR} {}", grouped(least as u128)), tn("lng_auction_bid_minimal", least, &[]))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.star_bill(serial).is_some_and(|bill| bill.busy.is_none()) {
-                    field.update(cx, |field, cx| field.set(&least.to_string(), cx));
+                    typed_in.update(cx, |field, cx| field.set(&least.to_string(), cx));
                 }
             }));
         let (until, words) = match early {
@@ -526,7 +519,7 @@ impl Rustgram {
             .child(title(t(if early { "lng_auction_bid_title_early" } else { "lng_auction_bid_title" })).mt(px(46.)))
             .child(centered(tn("lng_auction_bid_subtitle", per_round.into(), &[])).text_color(c("windowSubTextFg")))
             .child(blocks)
-            .child(div().px(px(24.)).pt(px(14.)).child(bid.field.clone()))
+            .child(div().px(px(24.)).pt(px(14.)).child(field(&bid.field)))
             .child(head(t(state)))
             .child(self.gift_bid_row(place.to_string(), self.me, total))
             .child(head(t("lng_auction_bid_winners_title")))
@@ -574,10 +567,5 @@ mod tests {
         // An equal one that was there before stays over it.
         assert_eq!(place(&free, 700), 10);
         assert_eq!(place(&free, 10), 11);
-    }
-
-    #[test]
-    fn a_clock_has_two_digits() {
-        assert_eq!([0, 65, 3_600, -5].map(clock), ["0:00", "1:05", "1:00:00", "0:00"]);
     }
 }

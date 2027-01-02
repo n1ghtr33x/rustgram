@@ -185,6 +185,9 @@ pub fn steps(view: &View, worn: i64) -> Vec<Step> {
         if unique.is_theme_available && view.owner > 0 {
             steps.push(Step::Theme);
         }
+        if super::craft::can(view) {
+            steps.push(Step::Craft);
+        }
         if gift.can_be_transferred {
             steps.push(Step::Transfer);
         }
@@ -245,6 +248,7 @@ pub fn look_of(step: &Step) -> (&'static str, &'static str) {
         Step::Wear(true) => ("menu_nft_wear", t("lng_gift_transfer_wear")),
         Step::Wear(false) => ("menu_nft_takeoff", t("lng_gift_transfer_take_off")),
         Step::Forget => ("menu_delete", t("lng_gift_unique_info_remove_title")),
+        Step::Craft => ("menu_unique", t("lng_gift_craft_menu_button")),
         Step::Theme => ("menu_colors", t("lng_gift_transfer_set_theme")),
         Step::Transfer => ("chat_input_replace", t("lng_gift_transfer_button")),
         Step::Price(listed) => {
@@ -372,6 +376,7 @@ impl Rustgram {
             Step::Unlist => self.gift_unlist(&view, window, cx),
             Step::Buy => self.gift_buy(&view, window, cx),
             Step::Upgrade => self.gift_rise(&view, window, cx),
+            Step::Craft => self.gift_craft(&view, window, cx),
             Step::Theme => {
                 let Some(unique) = unique else { return };
                 self.gift_choose(super::shop::For::Theme(Box::new(unique)), window, cx);

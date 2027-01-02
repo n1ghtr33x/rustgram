@@ -4,8 +4,9 @@
 //! busy until the answer and closes it with the account.
 
 pub mod card;
+mod craft;
 mod deal;
-mod demo;
+pub mod demo;
 pub mod look;
 mod auction;
 mod market;
@@ -79,6 +80,8 @@ pub enum Page {
     Auction(auction::Auction),
     /// What the user has won there
     Won(Vec<types::GiftAuctionAcquiredGift>),
+    /// Several that are burned for a rarer one
+    Craft(craft::Craft),
 }
 
 impl Page {
@@ -117,6 +120,8 @@ pub enum Step {
     Upgrade,
     /// It is how a chat looks.
     Theme,
+    /// It is burned for a rarer one, with others.
+    Craft,
 }
 
 /// What a message about a gift tells
@@ -229,6 +234,7 @@ impl Rustgram {
             // A row or a tile is pressed there, and no button.
             Page::To(_) | Page::Shop(_) | Page::Market(_) | Page::Variants(_) | Page::Won(_) => {}
             Page::Auction(auction) => self.gift_auction_press(serial, auction, window, cx),
+            Page::Craft(craft) => self.gift_crafted(serial, craft, window, cx),
             Page::Rise(rise) => self.gift_risen(serial, rise, window, cx),
             Page::Price(price) => self.gift_priced(serial, price, window, cx),
             Page::Wear(view) => {
@@ -257,6 +263,7 @@ impl Rustgram {
             Page::Market(market) => self.gift_market_box(bill, market, cx),
             Page::Auction(auction) => self.gift_auction_box(bill, auction, cx),
             Page::Won(won) => self.gift_won_box(bill, won, cx),
+            Page::Craft(craft) => self.gift_craft_box(bill, craft, cx),
         }
     }
 

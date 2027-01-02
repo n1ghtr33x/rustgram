@@ -171,6 +171,18 @@ pub fn won() -> Vec<types::GiftAuctionAcquiredGift> {
     vec![one(1, 1_200, "С праздником!"), one(2, 950, "")]
 }
 
+/// A gift in the list of statuses, with a picture that is there
+pub fn status(custom: i64) -> types::EmojiStatusTypeUpgradedGift {
+    types::EmojiStatusTypeUpgradedGift { model_custom_emoji_id: custom, ..super::view::worn_status(&unique(1_207)) }
+}
+
+/// How likely a background or a symbol stays when gifts are burned for another
+pub fn odds() -> Vec<types::AttributeCraftPersistenceProbability> {
+    [[300, 0, 0, 0], [250, 600, 0, 0], [220, 500, 800, 0], [200, 450, 700, 950]]
+        .map(|row| types::AttributeCraftPersistenceProbability { persistence_chance_per_mille: row.into() })
+        .into()
+}
+
 /// What a gift may become
 pub fn looks() -> types::GiftUpgradePreview {
     let all: Vec<_> = (0..12).map(unique).collect();
@@ -306,6 +318,14 @@ fn shelf(owner: i64) -> Vec<types::ReceivedGift> {
         let mut gift = unique(number);
         gift.owner_id = Some(crate::stars::sender(owner, owner > 0));
         gift.resale_parameters = price;
+        gift.craft_probability_per_mille = if owner > 0 { 50 + number % 100 } else { 0 };
+        // Who gave it is written on it, until that is paid away.
+        gift.original_details = (number == 1207 && owner > 0).then(|| types::UpgradedGiftOriginalDetails {
+            sender_id: Some(crate::stars::sender(FRIEND, true)),
+            receiver_id: crate::stars::sender(owner, true),
+            text: formatted("На удачу!"),
+            date: (model::now() - 9 * 86_400) as i32,
+        });
         // One of them is the theme of a chat already.
         gift.used_theme_chat_id = if number == 77 { FRIEND } else { 0 };
         SentGift::Upgraded(types::SentGiftUpgraded { gift })
@@ -530,6 +550,26 @@ impl Rustgram {
 
     pub(super) fn gift_demo_auction(&self) -> types::GiftAuctionState {
         auction(self.gifts.demo.bid)
+    }
+
+    /// Two and more make a made-up one; one alone is lost.
+    pub(super) fn gift_demo_craft(&mut self, ids: &[String]) -> Option<types::ReceivedGift> {
+        let first = ids.iter().filter_map(|id| self.demo_gift_gone(id)).collect::<Vec<_>>().into_iter().next()?;
+        let mut gift = unique(5_001);
+        gift.owner_id = Some(crate::stars::sender(self.me, true));
+        gift.is_crafted = true;
+        let made = types::ReceivedGift {
+            received_gift_id: "demo-crafted".into(),
+            date: model::now() as i32,
+            sender_id: None,
+            collection_ids: Vec::new(),
+            drop_original_details_star_count: 0,
+            gift: SentGift::Upgraded(types::SentGiftUpgraded { gift }),
+            ..first
+        };
+        let all = self.gifts.demo.gifts.get_mut(&self.me).filter(|_| ids.len() > 1)?;
+        all.insert(0, made.clone());
+        Some(made)
     }
 
     fn demo_gift_gone(&mut self, id: &str) -> Option<types::ReceivedGift> {

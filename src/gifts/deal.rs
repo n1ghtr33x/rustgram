@@ -15,11 +15,12 @@ use crate::{
         sheet::{Bill, Paying, centered, title, verdict, Verdict},
         topup::Why,
     },
+    telegram::model::{exact, now},
     ui::{Rustgram, avatar},
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use tdlib_rs::{
-    enums::{AvailableGifts, GiftResalePrice, GiftResaleResult},
+    enums::{AvailableGifts, CraftGiftResult, GiftResalePrice, GiftResaleResult, SentGift},
     functions,
     types::{self, Error},
 };
@@ -84,6 +85,8 @@ pub enum Act {
     /// is for, the words and whether the name is hidden; without it the bid
     /// that is there is raised.
     Bid { auction: String, gift: i64, total: i64, letter: Option<(i64, types::FormattedText, bool)> },
+    /// All of them are burned, and a rarer one may come of it.
+    Craft { ids: Vec<String> },
     /// A chat looks like it.
     Theme { gift: Box<types::UpgradedGift>, chat: i64 },
 }
@@ -110,6 +113,8 @@ impl Act {
             Self::Buy { name, .. } | Self::Offer { name, .. } => format!("gift name {name}"),
             Self::Answer { message, .. } => format!("gift offer {message}"),
             Self::Bid { gift, .. } => format!("gift bid {gift}"),
+            // The first one is what it began with.
+            Self::Craft { ids } => format!("gift own {}", ids.first().map_or("", String::as_str)),
             Self::Theme { gift, .. } => format!("gift theme {}", gift.name),
         }
     }
@@ -150,6 +155,10 @@ pub enum Outcome {
     Done,
     /// The gift has become this one.
     Now(Box<types::ReceivedGift>),
+    /// The gifts are gone, and nothing came of it.
+    Lost,
+    /// It was not done, for a reason that is no error.
+    Not(String),
     /// It costs something else now. Nothing was paid.
     Repriced(Sum),
 }
@@ -283,6 +292,27 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
                 None => functions::increase_gift_auction_bid(gift, total, client).await.map_err(fault(true))?,
             }
         }
+        Act::Craft { ids } => {
+            // PLACE OF NO RETURN: all these gifts are burned, whatever comes of it
+            let found = match functions::craft_gift(ids, client).await.map_err(fault(true))? {
+                CraftGiftResult::Success(found) => found,
+                CraftGiftResult::Fail => return Ok(Outcome::Lost),
+                CraftGiftResult::TooEarly(later) => {
+                    let when = exact(now().saturating_add(later.retry_after.into()));
+                    let (date, time) = when.split_once(' ').unwrap_or((&when, ""));
+                    return Ok(Outcome::Not(tf("lng_gift_craft_when", &[("date", date), ("time", time)])));
+                }
+                CraftGiftResult::InvalidGift => return Ok(Outcome::Not(t("lng_gift_craft_unavailable").into())),
+            };
+            let gift = match functions::get_received_gift(found.received_gift_id.clone(), client).await {
+                Ok(tdlib_rs::enums::ReceivedGift::ReceivedGift(gift)) => gift,
+                Err(_) => types::ReceivedGift {
+                    received_gift_id: found.received_gift_id,
+                    ..super::view::bare(SentGift::Upgraded(types::SentGiftUpgraded { gift: found.gift }))
+                },
+            };
+            return Ok(Outcome::Now(Box::new(gift)));
+        }
         Act::Theme { gift, chat } => {
             if chat > 0 {
                 functions::create_private_chat(chat, false, client).await.map_err(fault(false))?;
@@ -326,6 +356,10 @@ impl Rustgram {
             _ => {}
         }
         let Some(client) = self.client() else {
+            if let Act::Craft { ids } = &ask.act {
+                let outcome = self.gift_demo_craft(ids).map_or(Outcome::Lost, |gift| Outcome::Now(Box::new(gift)));
+                return self.gift_done(serial, ask, outcome, window, cx);
+            }
             let risen = match &ask.act {
                 Act::Upgrade { id, keep } => self.gift_demo_rise(id, *keep),
                 _ => None,
@@ -362,6 +396,9 @@ impl Rustgram {
             self.gift_ask(Ask { title, words: told, ..asked }, window, cx);
             return;
         }
+        if let Outcome::Not(words) = outcome {
+            return self.star_tell(serial, words, cx);
+        }
         self.star_close(serial, window, cx);
         self.star_reread(cx);
         if self.client().is_none() {
@@ -370,9 +407,13 @@ impl Rustgram {
         if !ask.done.is_empty() {
             self.notify_user(ask.done.replace("**", ""), cx);
         }
+        let burned = if let Act::Craft { ids } = &ask.act { ids.len() } else { 0 };
+        if outcome == Outcome::Lost {
+            self.notify_user(super::craft::lost(burned), cx);
+        }
         self.gift_changed(&ask.act, window, cx);
         if let Outcome::Now(gift) = outcome {
-            if let Some(unique) = super::view::unique(&gift) {
+            if let Some(unique) = super::view::unique(&gift).filter(|_| burned == 0) {
                 let about = tf("lng_gift_upgraded_about", &[("name", &super::name(unique))]);
                 self.notify_user(format!("{}\n{about}", t("lng_gift_upgraded_title")), cx);
             }
