@@ -729,7 +729,6 @@ async fn load(picture: &Picture, pattern: bool, blurred: bool, svg: &SvgRenderer
     }
     let Picture::File(path) = picture else { bail!("the usual pattern is no picture") };
     let bytes = file_bytes(path)?;
-    fits(&bytes)?;
     let side = |w: u32, h: u32| (w.min(LONGEST), h.min(LONGEST));
     let photo = middle(attach::upright(bytes, side)?);
     let photo = Loaded::Photo(if blurred { blur(photo) } else { photo });

@@ -5,7 +5,7 @@
 use super::{Editor, draw, scene::Body};
 use crate::{
     kit::{anim, emoji, icons::icon, input::{InputEvent, TextInput}, lang::t, theme::c},
-    media::motion,
+    media::{attach, motion},
     stickers::{
         panel::{CATEGORIES, EMOJI_COLUMNS, INNER, StickerRow},
         panel_find::{Row, langs, made_up_custom, nothing, want},
@@ -21,8 +21,8 @@ use gpui::{
     ClipboardEntry, Context, Div, Entity, Focusable, FontWeight, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage,
     ScrollHandle, Stateful, Subscription, Window, div, img, list, prelude::*, px,
 };
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
-use std::{cell::Cell, io::Cursor, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use image::RgbaImage;
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use tdlib_rs::{
     enums::{EmojiKeywords, StickerSet, StickerSets, StickerType, Stickers},
     functions,
@@ -224,10 +224,7 @@ fn look_made_up(tab: Tab, query: &str) -> Shelf {
 
 /// A picture as it is to be seen, with its transparency
 fn read_picture(bytes: Vec<u8>) -> Result<RgbaImage> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
-    let orientation = decoder.orientation()?;
-    let mut picture = DynamicImage::from_decoder(decoder)?;
-    picture.apply_orientation(orientation);
+    let mut picture = attach::unpacked(bytes)?;
     if picture.width().max(picture.height()) > LARGEST {
         picture = picture.thumbnail(LARGEST, LARGEST);
     }

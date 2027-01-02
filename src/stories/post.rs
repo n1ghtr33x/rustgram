@@ -3,6 +3,7 @@
 
 use crate::{
     kit::{
+        backdrop,
         boxes::Dialog,
         field::{field, search},
         input::TextInput,
@@ -11,7 +12,7 @@ use crate::{
         toggles,
     },
     editor::Edited,
-    media::{attach::{Attachment, outgoing}, record::FilmWriter, video},
+    media::{attach::{self, Attachment, outgoing}, record::FilmWriter, video},
     messages::forward::finding,
     people::profile::{Profile, Section},
     settings::window::slider,
@@ -23,7 +24,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{
     ClickEvent, Context, Div, DragMoveEvent, Entity, ObjectFit, PathPromptOptions, Stateful, Window, div, img, prelude::*, px,
 };
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -258,10 +259,7 @@ fn prepare(path: &Path, dir: &Path, begin: f64) -> Result<Ready> {
     let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis();
     let still = dir.join(format!("story-{time}.jpg"));
     if !video::is_video(path) {
-        let mut decoder = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
-        let orientation = decoder.orientation()?;
-        let mut image = DynamicImage::from_decoder(decoder)?;
-        image.apply_orientation(orientation);
+        let image = attach::unpacked(backdrop::file_bytes(path)?)?;
         save(&tall(&image.to_rgb8(), PHOTO), &still)?;
         return Ok(Ready { source: path.into(), path: still.clone(), still, seconds: None, whole: 0., begin: 0., edits: None, links: Vec::new() });
     }

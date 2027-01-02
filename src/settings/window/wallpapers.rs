@@ -137,7 +137,6 @@ fn sorted(mut list: Vec<Wall>, now: i64, dark: bool) -> Vec<Wall> {
 fn keep(picture: PathBuf, folder: PathBuf) -> anyhow::Result<PathBuf> {
     let side = |w: u32, h: u32| (w.min(SIDE), h.min(SIDE));
     let bytes = backdrop::file_bytes(&picture)?;
-    backdrop::fits(&bytes)?;
     let flat = attach::upright(bytes, side)?;
     let made = attach::store(&flat, &attach::outgoing())?;
     fs::create_dir_all(&folder)?;

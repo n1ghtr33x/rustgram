@@ -1,16 +1,15 @@
 //! Making sticker sets out of pictures.
 
 use crate::kit::lang::{say, t};
-use crate::{media::attach, kit::boxes::Dialog, kit::emoji, kit::field::field, kit::input::TextInput, groups::manage::Sure, kit::theme::c, ui::Rustgram};
+use crate::{media::attach, kit::backdrop, kit::boxes::Dialog, kit::emoji, kit::field::field, kit::input::TextInput, groups::manage::Sure, kit::theme::c, ui::Rustgram};
 use anyhow::{Result, bail};
 use gpui::{Context, Div, Entity, ObjectFit, PathPromptOptions, Window, div, img, prelude::*, px};
 use image::{
-    DynamicImage, ExtendedColorType, ImageDecoder, ImageReader, RgbaImage, codecs::webp::WebPEncoder,
+    DynamicImage, ExtendedColorType, RgbaImage, codecs::webp::WebPEncoder,
     imageops::FilterType,
 };
 use std::{
     fs,
-    io::Cursor,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -74,12 +73,7 @@ fn pack(picture: &RgbaImage) -> Result<Vec<u8>> {
 
 /// Makes a file for a sticker and keeps what is transparent.
 fn prepare(path: &Path) -> Result<PathBuf> {
-    let bytes = fs::read(path)?;
-    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
-    let orientation = decoder.orientation()?;
-    let mut picture = DynamicImage::from_decoder(decoder)?;
-    picture.apply_orientation(orientation);
-    keep(picture)
+    keep(attach::unpacked(backdrop::file_bytes(path)?)?)
 }
 
 fn keep(picture: DynamicImage) -> Result<PathBuf> {

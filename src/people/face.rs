@@ -11,6 +11,7 @@ use crate::{
         call_view::whole,
     },
     kit::{
+        backdrop,
         boxes::Dialog,
         lang::{t, tf},
         theme::c,
@@ -146,7 +147,7 @@ fn copied(item: ClipboardItem) -> Option<Source> {
 /// not larger than is needed to cut a part out of it.
 fn prepare(source: &Source) -> Result<PathBuf> {
     let bytes = match source {
-        Source::File(path) => std::fs::read(path)?,
+        Source::File(path) => backdrop::file_bytes(path)?,
         Source::Bytes(bytes) => bytes.clone(),
     };
     let scaled = |w: u32, h: u32, short: u32| {
