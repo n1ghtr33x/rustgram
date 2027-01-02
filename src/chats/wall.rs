@@ -15,7 +15,7 @@ use gpui::{
 };
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 use tdlib_rs::{
-    enums::{BackgroundFill, BackgroundType, ChatTheme, InputChatTheme},
+    enums::{BackgroundFill, BackgroundType, ChatTheme, GiftChatThemes, InputChatTheme},
     functions, types,
 };
 
@@ -49,6 +49,8 @@ pub struct Look {
     name: String,
     /// The wallpaper and the colour of one's own messages, by day and by night
     sides: [(Option<Wall>, Option<Hsla>); 2],
+    /// The gift of the user that it is made of
+    gift: Option<Box<types::UpgradedGift>>,
 }
 
 fn fill(fill: &BackgroundFill) -> (Vec<u32>, i32) {
@@ -171,12 +173,31 @@ impl Look {
             let own = settings.outgoing_message_fill.as_ref();
             (wall, own.and_then(|fill| bubble(fill, dark)))
         };
-        Self { name, sides: [side(light, false), side(dark, true)] }
+        Self { name, sides: [side(light, false), side(dark, true)], gift: None }
     }
 
-    /// GiftChatTheme: it belongs to one chat and cannot be chosen from the list.
+    /// GiftChatTheme: only those of the own gifts can be chosen from the list.
     fn of_gift(&self) -> bool {
         self.name.starts_with(GIFT)
+    }
+}
+
+/// A made-up theme with the colours of a gift
+fn gift_look(gift: &types::UpgradedGift) -> Look {
+    let colors = &gift.backdrop.colors;
+    let side = |colors: [i32; 4], intensity, own| {
+        let colors = colors.map(|color| color as u32).into();
+        let paper = Paper { id: 0, colors, pattern: Some(intensity), ..Paper::usual() };
+        (Some(Wall::made_up(paper, 0)), Some(Hsla::from(rgb(own as u32))))
+    };
+    let (center, edge, dark) = (colors.center_color, colors.edge_color, colors.symbol_color);
+    Look {
+        name: format!("{GIFT}{}", gift.id),
+        sides: [
+            side([colors.text_color, center, colors.text_color, center], 40, colors.text_color),
+            side([center, edge, dark, edge], -45, edge),
+        ],
+        gift: Some(Box::new(gift.clone())),
     }
 }
 
@@ -194,6 +215,7 @@ fn demo_looks() -> Vec<Look> {
     .map(|(name, day, own_day, night, own_night)| Look {
         name: name.into(),
         sides: [(pattern(day, 50), color(own_day)), (pattern(night, -45), color(own_night))],
+        gift: None,
     })
     .to_vec()
 }
@@ -234,7 +256,9 @@ impl Rustgram {
             Some(ChatTheme::Emoji(theme)) => theme.name.clone(),
             Some(ChatTheme::Gift(theme)) => {
                 let name = format!("{GIFT}{}", theme.gift_theme.gift.id);
-                let look = Look::read(name.clone(), &theme.gift_theme.light_settings, &theme.gift_theme.dark_settings);
+                let mut look = Look::read(name.clone(), &theme.gift_theme.light_settings, &theme.gift_theme.dark_settings);
+                // One of the own gifts stays in the list.
+                look.gift = self.looks.iter().find(|look| look.name == name).and_then(|look| look.gift.clone());
                 self.looks.retain(|look| look.name != name);
                 self.looks.push(look);
                 name
@@ -329,16 +353,51 @@ impl Rustgram {
         self.chat_menu = None;
         if self.td.is_none() && self.looks.is_empty() {
             self.looks = demo_looks();
+            self.looks.push(gift_look(&crate::gifts::demo_unique(1207)));
         }
-        // The tiles show the patterns, small.
+        self.ask(Dialog::Look { chat }, window, cx);
+        self.want_look_files(cx);
+        let Some(client) = self.client() else { return };
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_gift_chat_themes(String::new(), 100, client).await;
+            let _ = this.update(cx, |this, cx| {
+                // Without them the usual themes are there all the same.
+                let Ok(GiftChatThemes::GiftChatThemes(found)) = found else { return };
+                this.looks.retain(|look| look.gift.is_none());
+                for theme in found.themes {
+                    let name = format!("{GIFT}{}", theme.gift.id);
+                    this.looks.retain(|look| look.name != name);
+                    let look = Look::read(name, &theme.light_settings, &theme.dark_settings);
+                    this.gift_fetch(&theme.gift.model.sticker, cx);
+                    this.looks.push(Look { gift: Some(Box::new(theme.gift)), ..look });
+                }
+                this.want_look_files(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The theme that a made-up gift would be
+    pub fn demo_gift_look(&mut self, chat: i64, gift: &types::UpgradedGift) {
+        let look = gift_look(gift);
+        let name = look.name.clone();
+        self.looks.retain(|look| look.name != name);
+        self.looks.push(look);
+        if let Some(chat) = self.chat_mut(chat) {
+            chat.look = name;
+        }
+    }
+
+    /// The tiles show the patterns, small.
+    fn want_look_files(&mut self, cx: &mut Context<Self>) {
         let dark = self.layout.themes.dark as usize;
         let small = |look: &Look| look.sides[dark].0.as_ref().map(|wall| if wall.thumb != 0 { wall.thumb } else { wall.file });
         let files: Vec<i32> = self.looks.iter().filter_map(small).collect();
         self.want_files(&files, cx);
-        self.ask(Dialog::Look { chat }, window, cx);
     }
 
-    fn set_look(&mut self, chat: i64, name: String, cx: &mut Context<Self>) {
+    pub fn set_look(&mut self, chat: i64, name: String, cx: &mut Context<Self>) {
         if let Some(client) = self.client() {
             let theme = (!name.is_empty())
                 .then_some(InputChatTheme::Emoji(types::InputChatThemeEmoji { name }));
@@ -400,9 +459,12 @@ impl Rustgram {
             .flex_wrap()
             .gap(px(8.))
             .child(plain);
-        for look in self.looks.iter().filter(|look| !look.of_gift()) {
-            let name = look.name.clone();
-            let face = div().text_size(px(20.)).child(emoji::text(&name)).into_any_element();
+        for look in self.looks.iter().filter(|look| !look.of_gift() || look.gift.is_some()) {
+            let (name, gift) = (look.name.clone(), look.gift.clone());
+            let face = match &gift {
+                Some(gift) => self.gift_picture(&gift.model.sticker, 28.).into_any_element(),
+                None => div().text_size(px(20.)).child(emoji::text(&name)).into_any_element(),
+            };
             let (wall, own) = &look.sides[dark as usize];
             let key = SharedString::from(format!("look-{name}"));
             let paper = wall.as_ref().and_then(|wall| wall.paper(&self.files, dark, true));
@@ -410,7 +472,10 @@ impl Rustgram {
             let back = backdrop::layer(key.clone(), 0, paper.as_ref(), 0, false, Lines::Tall(480));
             tiles = tiles.child(
                 tile(key, now == name, back, own.unwrap_or(c("msgOutBg")), face)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_look(id, name.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| match &gift {
+                        Some(gift) => this.gift_theme_to(0, (**gift).clone(), id, window, cx),
+                        None => this.set_look(id, name.clone(), cx),
+                    })),
             );
         }
         let link = |key: &'static str, label: &'static str| {

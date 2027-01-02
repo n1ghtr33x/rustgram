@@ -252,6 +252,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
     let flash = mark(message.id, false, (6., 4.), context, window).map(|(band, _)| band);
     let (menu, view, clicked) = (context.view.clone(), context.view.clone(), message.clone());
     let from = message.id;
+    let card = crate::gifts::card::card(message, context, window);
     div()
         .id(("message", message.id as u64))
         .relative()
@@ -267,7 +268,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
             let _ = menu.update(cx, |this, cx| this.open_menu(event.position, clicked.clone(), None, cx));
         })
         .child(div().flex().flex_col().items_center().gap(px(6.)).children(
-            message.media.as_ref().map(|media| {
+            message.media.as_ref().filter(|_| card.is_none()).map(|media| {
                 picture(message.id, media, context, (120., 120.), [0.; 4])
             }),
         ).child(
@@ -279,7 +280,6 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                     true => el.child(emoji::text(&message.text)),
                     false => el.child(service_words(message, context)),
                 })
-                .children(crate::premium::code::open_button(message, context))
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -287,7 +287,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                         });
                     })
                 }),
-        ))
+        ).children(card))
         .into_any_element()
 }
 

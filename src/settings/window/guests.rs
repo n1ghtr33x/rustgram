@@ -128,7 +128,7 @@ impl Rustgram {
     }
 
     /// Says that a setting is for those with Premium, if the user has none.
-    fn premium_missing(&mut self, text: &'static str, cx: &mut Context<Self>) -> bool {
+    pub fn premium_missing(&mut self, text: &'static str, cx: &mut Context<Self>) -> bool {
         let missing = !self.may_have_status();
         if missing {
             let feature = if text == "lng_messages_privacy_premium" { "message_privacy" } else { "" };

@@ -206,7 +206,7 @@ pub fn menu_item(
         .cursor_pointer()
         .hover(|s| s.bg(c("windowBgOver")))
         .child(crate::kit::anim::ripple("ripple", None))
-        .child(icon(name, c("menuIconFg"), scale).absolute().left(px(15.)).top(px(5.)))
+        .children((!name.is_empty()).then(|| icon(name, c("menuIconFg"), scale).absolute().left(px(15.)).top(px(5.))))
         .child(label.into())
 }
 

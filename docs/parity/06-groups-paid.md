@@ -9,7 +9,7 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Шапка профиля: фото, имя, статус «в сети», значки после имени | info/profile/info_profile_top_bar.cpp:455, info/profile/info_profile_badge.cpp:89 | people/profile.rs:361, kit/badges.rs:24 | частично | нет значка верификации ботом (info/profile/info_profile_badge.cpp:91) и значка «личные сообщения» (info/profile/info_profile_badge.cpp:102), нажатия на значок, узора из эмодзи за фото, сжатия шапки при прокрутке, копирования имени (info/profile/info_profile_top_bar.cpp:530) | M | вид |
-| Кнопки шапки: сообщение, звук, звонок, ещё | info/profile/info_profile_top_bar.cpp:1156, 1174, 1222, 1346 | people/actions.rs:82, :113, people/profile.rs:553 | частично | нет кнопки «Подарок» (1459): отправки подарков нет | S | вид |
+| Кнопки шапки: сообщение, звук, звонок, ещё | info/profile/info_profile_top_bar.cpp:1156, 1174, 1222, 1346 | people/actions.rs:82, :113, gifts/shop.rs:167 | есть | «Подарок» стоит последним и виден, когда кнопок впереди меньше трёх, как и в эталоне (1459); иначе он в меню «Ещё» | – | вид |
 | Просмотр фото профиля, листание всех фото | info/profile/info_profile_top_bar.cpp:1756 | people/profile.rs:502, people/loading.rs:264 | частично | нет видео-аватара и подписи «публичное фото/фото от вас» (boxes/peers/prepare_short_info_box.cpp:368) | S | повседневное |
 | Телефон, копирование по клику | info/profile/info_profile_actions.cpp:1694 | people/profile.rs:239, people/profile.rs:542 | есть | – | – | повседневное |
 | Имя пользователя: копирование, QR-код | info/profile/info_profile_actions.cpp:1728, info/profile/info_profile_qr_link.cpp:221 | people/fields.rs:39, people/loading.rs:579 | частично | QR простой картинкой без тем и эмодзи (info/profile/info_profile_qr_emoji.cpp:620, info/profile/info_profile_share_theme.cpp:30) | S | вид |
@@ -28,11 +28,11 @@
 | Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/actions.rs:189, :227, :256 | есть | – | – | повседневное |
 | Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | people/actions.rs:113, :297 | есть | – | – | редкое |
 | Вступить в канал и покинуть его из профиля | info/profile/info_profile_actions.cpp:3213, 3226 | people/actions.rs:178, :297 | есть | – | – | повседневное |
-| Меню «Ещё» в профиле | window/window_peer_menu.cpp:913, 1124, 1244, 1334, 1374 | people/actions.rs:297 | частично | нет подарка, автоудаления (2032), «сделать личным каналом» (2046), запрета копирования (2053), черновиков и архива историй (2043), «Добавить в группу» у бота | S | повседневное |
+| Меню «Ещё» в профиле | window/window_peer_menu.cpp:913, 1124, 1244, 1334, 1374 | people/actions.rs:297 | частично | нет автоудаления (2032), «сделать личным каналом» (2046), запрета копирования (2053), черновиков и архива историй (2043), «Добавить в группу» у бота | S | повседневное |
 | Общие группы | info/profile/info_profile_shared_media_classic.cpp:50, info/common_groups/info_common_groups_inner_widget.cpp:93 | people/loading.rs:513, people/media.rs:486 | есть | – | – | повседневное |
 | Общие медиа по видам | info/media/info_media_buttons.cpp:104 | people/media.rs:152, :190, :486 | частично | нет раздела опросов (info/media/info_media_buttons.cpp:112), масштаба сетки и календаря (info/media/info_media_widget.cpp:172) | S | повседневное |
 | Похожие каналы и похожие боты | info/profile/info_profile_shared_media_classic.cpp:72, info/similar_peers/info_similar_peers_widget.cpp:98 | people/profile.rs:675, messages/about.rs:358 | частично | нет похожих ботов (info/profile/info_profile_shared_media_classic.cpp:73), блока «похожие» после подписки (history/view/media/history_view_similar_channels.cpp:598), пометки лимита без Premium (info/similar_peers/info_similar_peers_widget.cpp:169) | S | редкое |
-| Строка «N подарков» в профиле | info/profile/info_profile_shared_media_classic.cpp:145 | people/profile.rs:586 | частично | строка не нажимается, список подарков не открывается (см. раздел «Подарки») | S | платное |
+| Строка «N подарков» в профиле | info/profile/info_profile_shared_media_classic.cpp:145 | people/profile.rs:662, gifts/shelf.rs:536 | есть | – | – | платное |
 | Музыка в профиле | info/saved/info_saved_music_widget.cpp:338, info/profile/info_profile_music_button.cpp:1 | people/tunes_shown.rs:48, people/profile.rs:989 | частично | нет кнопки-плеера с первой песней в шапке профиля | S | редкое |
 | Список участников группы в профиле | info/profile/info_profile_members.cpp:145, info/profile/info_profile_members_controllers.cpp:48 | people/profile.rs:777, people/loading.rs:408, :463 | есть | – | – | повседневное |
 | Меню участника: профиль, админ, ограничить, удалить | boxes/peers/edit_participants_box.cpp:2051 | groups/manage/members.rs:111, groups/manage/rights.rs:491 | есть | с настоящим клиентом не проверялось, только в примере | – | повседневное |
@@ -61,9 +61,9 @@
 | Создание группы | boxes/add_contact_box.cpp:524, boxes/peers/add_participants_box.cpp:819 | people/making.rs:143, :266, :642 | есть | – (фото обрезается по центру само) | – | повседневное |
 | Создание канала | boxes/add_contact_box.cpp:990, boxes/add_contact_box.cpp:1008 | people/making.rs:143, :395, :781 | есть | – (фото обрезается по центру само) | – | повседневное |
 | Добавление участников в существующий чат | boxes/peers/add_participants_box.cpp:889 | people/making.rs:142, people/making.rs:507, people/making.rs:555, groups/manage/members.rs:43 | есть | – | – | повседневное |
-| Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567) и подарка незнакомцу; сведения открываются окном по значку слева | S | повседневное |
+| Полоса над чатом с незнакомцем | history/view/history_view_contact_status.cpp:319 | people/strangers.rs:151, :197, :325 | частично | нет платы за сообщение (1567); сведения открываются окном по значку слева. Подарка в самой полосе нет и в эталоне: его кнопка стоит у поля ввода (gifts/shop.rs:203) | S | повседневное |
 | Пояснение «вас приняли по заявке» | history/view/history_view_contact_status.cpp:1203 | — | нет | – | S | редкое |
-| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:62, people/invite.rs:93, stars/topup.rs:127, bots/pay.rs:1360 | частично | нет значков верификации | S | повседневное |
+| Вход по ссылке-приглашению: окно с названием и заявкой | api/api_chat_invite.cpp:457 | people/invite.rs:62, people/invite.rs:93, stars/topup.rs:127, bots/pay.rs:1440 | частично | нет значков верификации | S | повседневное |
 
 ## Управление группой и каналом
 
@@ -198,18 +198,18 @@
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
 | Сообщение-счёт: товар, цена, кнопка оплаты | history/view/media/history_view_invoice.cpp:74 | telegram/td/content.rs:282, stars/post.rs:154, stars/post.rs:169 | есть | – | – | платное |
-| Окно оплаты: позиции, итог, продавец | payments/ui/payments_form_summary.cpp:84, 370 | bots/pay.rs:1075, bots/pay.rs:1209 | есть | – | – | платное |
-| Ввод карты: свои формы Stripe и SmartGlocal | payments/ui/payments_edit_card.cpp:307, payments/payments_form.cpp:875, 897 | stars/card.rs:291, bots/pay.rs:866, bots/pay.rs:1057 | есть | – | – | платное |
-| Данные покупателя и адрес доставки | payments/ui/payments_edit_information.cpp:132, payments/payments_form.cpp:1009 | bots/pay.rs:792, bots/pay.rs:1191 | есть | – | – | платное |
-| Способы доставки | payments/ui/payments_panel.cpp:379, payments/payments_form.cpp:1341 | bots/pay.rs:1112, bots/pay.rs:792 | есть | – | – | платное |
-| Чаевые | payments/ui/payments_panel.cpp:396 | bots/pay.rs:1251, bots/pay.rs:751 | есть | – | – | платное |
-| Сохранённая карта и пароль для оплаты | payments/payments_checkout_process.cpp:881, payments/payments_form.cpp:1301 | bots/pay.rs:941, bots/pay.rs:962, bots/pay.rs:1148 | есть | – | – | платное |
-| Другие способы оплаты провайдера | payments/payments_form.cpp:794 | bots/pay.rs:726 | есть | – | – | платное |
-| Подтверждение банка (3-D Secure) | payments/payments_checkout_process.cpp:435 | bots/pay.rs:991 | есть | – | – | платное |
-| Условия оплаты и доверие боту | payments/ui/payments_panel.cpp:730, 756 | bots/pay.rs:1333, bots/pay.rs:768 | есть | – | – | платное |
-| Чек после оплаты | payments/payments_form.cpp:553, payments/ui/payments_panel.cpp:266 | bots/pay.rs:587, stars/ledger.rs:460 | есть | – | – | платное |
-| Оплата звёздами: подтверждение | boxes/send_credits_box.cpp:207, 383 | stars/sheet.rs:357, bots/pay.rs:491 | есть | – | – | платное |
-| Счёт по ссылке и из мини-приложения | core/local_url_handlers.cpp:1942, ui/chat/attach/attach_bot_webview.cpp:2494 | telegram/requests.rs:771, bots/pay.rs:437 | есть | – | – | платное |
+| Окно оплаты: позиции, итог, продавец | payments/ui/payments_form_summary.cpp:84, 370 | bots/pay.rs:1152, bots/pay.rs:1286 | есть | – | – | платное |
+| Ввод карты: свои формы Stripe и SmartGlocal | payments/ui/payments_edit_card.cpp:307, payments/payments_form.cpp:875, 897 | stars/card.rs:291, bots/pay.rs:920, bots/pay.rs:1134 | есть | – | – | платное |
+| Данные покупателя и адрес доставки | payments/ui/payments_edit_information.cpp:132, payments/payments_form.cpp:1009 | bots/pay.rs:846, bots/pay.rs:1268 | есть | – | – | платное |
+| Способы доставки | payments/ui/payments_panel.cpp:379, payments/payments_form.cpp:1341 | bots/pay.rs:1189, bots/pay.rs:846 | есть | – | – | платное |
+| Чаевые | payments/ui/payments_panel.cpp:396 | bots/pay.rs:1331, bots/pay.rs:805 | есть | – | – | платное |
+| Сохранённая карта и пароль для оплаты | payments/payments_checkout_process.cpp:881, payments/payments_form.cpp:1301 | bots/pay.rs:995, bots/pay.rs:1016, bots/pay.rs:1225 | есть | – | – | платное |
+| Другие способы оплаты провайдера | payments/payments_form.cpp:794 | bots/pay.rs:780 | есть | – | – | платное |
+| Подтверждение банка (3-D Secure) | payments/payments_checkout_process.cpp:435 | bots/pay.rs:1045 | есть | – | – | платное |
+| Условия оплаты и доверие боту | payments/ui/payments_panel.cpp:730, 756 | bots/pay.rs:1413, bots/pay.rs:822 | есть | – | – | платное |
+| Чек после оплаты | payments/payments_form.cpp:553, payments/ui/payments_panel.cpp:266 | bots/pay.rs:625, stars/ledger.rs:460 | есть | – | – | платное |
+| Оплата звёздами: подтверждение | boxes/send_credits_box.cpp:207, 383 | stars/sheet.rs:502, bots/pay.rs:526 | есть | – | – | платное |
+| Счёт по ссылке и из мини-приложения | core/local_url_handlers.cpp:1942, ui/chat/attach/attach_bot_webview.cpp:2494 | telegram/requests.rs:771, bots/pay.rs:472 | есть | – | – | платное |
 | Сообщения «оплата прошла» и «возврат» | history/history_item.cpp:8820 | telegram/td/content.rs:501, telegram/events.rs:208 | есть | – | – | платное |
 | Возврат платежа владельцем бота | window/window_peer_menu.cpp:4736 | stars/messages.rs:384, stars/messages.rs:362 | есть | – | – | редкое |
 
@@ -223,7 +223,7 @@
 | Подписки за звёзды: список, отмена, возобновление | settings/sections/settings_credits.cpp:273, settings/settings_credits_graphics.cpp:2474 | stars/ledger.rs:834, stars/ledger.rs:1044 | есть | – | – | платное |
 | Окно «не хватает звёзд» с пополнением | settings/settings_credits_graphics.cpp:3361 | stars/topup.rs:108, stars/topup.rs:205 | есть | – | – | платное |
 | Подарить звёзды | boxes/gift_credits_box.cpp:234, settings/sections/settings_credits.cpp:1082 | stars/topup.rs:133, stars/topup.rs:138 | есть | – | – | платное |
-| Платные медиа: просмотр и покупка | boxes/send_credits_box.cpp:152, history/view/media/history_view_media.cpp:424 | stars/post.rs:66, stars/post.rs:103, stars/post.rs:182, stars/sheet.rs:357 | есть | – | – | платное |
+| Платные медиа: просмотр и покупка | boxes/send_credits_box.cpp:152, history/view/media/history_view_media.cpp:424 | stars/post.rs:66, stars/post.rs:103, stars/post.rs:182, stars/sheet.rs:502 | есть | – | – | платное |
 | Платные медиа: отправка с ценой | menu/menu_send.cpp:865, boxes/send_files_box.cpp:1479 | stars/media.rs:105, stars/media.rs:55 | есть | – | – | платное |
 | Платные реакции: отправка, топ, анонимность | payments/payments_reaction_process.cpp:209, payments/ui/payments_reaction_box.cpp:574 | stars/react.rs:138, stars/react.rs:219, stars/react.rs:281 | есть | – | – | платное |
 | Платные сообщения: цена, подтверждение, отмена платы | history/history_item_helpers.cpp:440, window/window_peer_menu.cpp:2199 | stars/messages.rs:102, messages/later.rs:47, stars/messages.rs:303 | есть | – | – | платное |
@@ -235,24 +235,24 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Сообщение о подарке в чате | history/view/media/history_view_premium_gift.cpp:102, history/view/media/history_view_unique_gift.cpp:512 | telegram/events.rs:180, telegram/td/content.rs:244 | частично | строка текста и стикер: нет карточки с лентой, подписью и кнопкой «Посмотреть» (history/view/media/history_view_premium_gift.cpp:280) | M | платное |
-| Каталог подарков и выбор получателя | boxes/star_gift_box.cpp:880, 2013 | — | нет | `getAvailableGifts` не вызывается | L | платное |
-| Отправка подарка: текст, анонимность, оплата | boxes/star_gift_box.cpp:5047 | — | нет | `sendGift` не вызывается | M | платное |
-| Подарить Premium | boxes/star_gift_box.cpp:1755, window/window_peer_menu.cpp:1742 | — | нет | – | M | платное |
-| Полученные подарки: список, отбор, порядок | info/peer_gifts/info_peer_gifts_widget.cpp:1827, 2712 | — | нет | `getReceivedGifts` не вызывается; в профиле только счётчик (people/profile.rs:586) | L | платное |
-| Карточка подарка: показать, скрыть, обменять на звёзды, закрепить | settings/settings_credits_graphics.cpp:212, 1196, 2331 | — | нет | – | M | платное |
-| Коллекционный подарок: модель, фон, символ, владелец, цена | boxes/gift_premium_box.cpp:552, 1561, 2297 | telegram/events.rs:199 | нет | в чате только название и номер текстом | L | платное |
-| Улучшение подарка с просмотром вариантов | boxes/star_gift_box.cpp:3494, boxes/star_gift_preview_box.cpp:1159 | — | нет | – | L | платное |
-| Передача подарка другому | boxes/transfer_gift_box.cpp:180, 1045 | — | нет | – | M | платное |
-| Продажа: цена, рынок с отбором, покупка | boxes/star_gift_box.cpp:3095, boxes/star_gift_resale_box.cpp:260 | — | нет | – | L | платное |
-| Предложения о покупке подарка | boxes/star_gift_box.cpp:3346, boxes/transfer_gift_box.cpp:1720 | — | нет | – | M | платное |
-| Аукционы подарков | boxes/star_gift_auction_box.cpp:835, core/local_url_handlers.cpp:1974 | — | нет | – | L | платное |
-| Крафт подарков | boxes/star_gift_craft_box.cpp:1559 | — | нет | – | L | платное |
-| Подарок как статус («носить») | boxes/star_gift_box.cpp:2838 | kit/badges.rs:38, people/status.rs:85 | частично | чужой такой статус показывается, свой поставить нельзя (подарки убраны из списка статусов) | S | платное |
-| Коллекции подарков | info/peer_gifts/info_peer_gifts_widget.cpp:1042, info/peer_gifts/info_peer_gifts_collections.cpp:37 | — | нет | – | M | платное |
-| Уведомления о подарках каналу | info/peer_gifts/info_peer_gifts_widget.cpp:2651 | — | нет | – | S | платное |
-| Ссылка на подарок | core/local_url_handlers.cpp:1970 | — | нет | уходит в «открыть в браузере» (telegram/deep.rs:100) | S | платное |
-| Тема чата из подарка | settings/settings_credits_graphics.cpp:1284 | chats/wall.rs:153 | нет | такая тема показывается как обычный чат | S | платное |
+| Сообщение о подарке в чате | history/view/media/history_view_premium_gift.cpp:102, history/view/media/history_view_unique_gift.cpp:512 | gifts/card.rs:19, gifts/words.rs, gifts/note.rs:70 | есть | карточка с лентой, подписью и «Посмотреть», окно подаренных Premium, звёзд и TON; полученная ссылка с Premium открывает окно кода (premium/code.rs); блёсток на кнопке нет | – | платное |
+| Каталог подарков и выбор получателя | boxes/star_gift_box.cpp:880, 2013 | gifts/shop.rs:401, gifts/shop.rs:395 | частично | каталог с вкладками «Все» и «Коллекционные», выбор из контактов; нет вкладки «Мои» (передача своего прямо из каталога) и блока дней рождения в выборе (boxes/star_gift_box.cpp:882) | S | платное |
+| Отправка подарка: текст, анонимность, оплата | boxes/star_gift_box.cpp:5047 | gifts/shop.rs:359, gifts/deal.rs:269 | есть | на настоящем аккаунте не проверено | – | платное |
+| Подарить Premium | boxes/star_gift_box.cpp:1755, window/window_peer_menu.cpp:1742 | gifts/shop.rs:488, gifts/shop.rs:359, bots/pay.rs:472 | частично | только за деньги: оплата звёздами (`giftPremiumWithStars`) в TDLib 1.8.61 доступна одним ботам; нескольким сразу подарить нельзя | S | платное |
+| Полученные подарки: список, отбор, порядок | info/peer_gifts/info_peer_gifts_widget.cpp:1827, 2712 | gifts/shelf.rs:536, gifts/shelf.rs:448 | частично | сетка, отбор, порядок по дате и цене, закрепление; закреплённые нельзя переставить перетаскиванием (`setPinnedGifts`) | S | платное |
+| Карточка подарка: показать, скрыть, обменять на звёзды, закрепить | settings/settings_credits_graphics.cpp:212, 1196, 2331 | gifts/view.rs:378, gifts/deal.rs:600 | есть | – | – | платное |
+| Коллекционный подарок: модель, фон, символ, владелец, цена | boxes/gift_premium_box.cpp:552, 1561, 2297 | gifts/view.rs:552, gifts/look.rs:89 | частично | нет строки «выпущено каналом», оценки рынка по нажатию (`getUpgradedGiftValueInfo`), вывода в блокчейн через Fragment (`getUpgradedGiftWithdrawalUrl`); узор красится по маленькой картинке символа | S | платное |
+| Улучшение подарка с просмотром вариантов | boxes/star_gift_box.cpp:3494, boxes/star_gift_preview_box.cpp:1159 | gifts/rise.rs:304, gifts/rise.rs:383 | есть | смена примеров раз в три секунды без перехода; на настоящем аккаунте не проверено | – | платное |
+| Передача подарка другому | boxes/transfer_gift_box.cpp:180, 1045 | gifts/trade.rs:300 | есть | на настоящем аккаунте не проверено | – | платное |
+| Продажа: цена, рынок с отбором, покупка | boxes/star_gift_box.cpp:3095, boxes/star_gift_resale_box.cpp:260 | gifts/trade.rs:498, gifts/market.rs:199, gifts/trade.rs:331 | частично | порядок переключается нажатием, а не списком; нет поиска по признакам внутри фильтра. За Toncoin покупается только то, что за звёзды не продают | S | платное |
+| Предложения о покупке подарка | boxes/star_gift_box.cpp:3346, boxes/transfer_gift_box.cpp:1720 | gifts/trade.rs:436, gifts/trade.rs:384, gifts/words.rs | есть | на настоящем аккаунте не проверено | – | платное |
+| Аукционы подарков | boxes/star_gift_auction_box.cpp:835, core/local_url_handlers.cpp:1974 | gifts/auction.rs:437, gifts/auction.rs:560 | частично | сведения, ставка и её повышение, места, выигранное, ссылка; сумма вводится числом, а не ползунком; нет полосы идущих аукционов над чатами (`updateActiveGiftAuctions`) и вопроса о смене получателя отдельным окном: предупреждение стоит над кнопкой ставки | M | платное |
+| Крафт подарков | boxes/star_gift_craft_box.cpp:1559 | gifts/craft.rs:182 | частично | выбор до четырёх своих, шанс, что останется от вида, итог; нет сцены с горном, покупки недостающих с рынка прямо в окне и списка моделей крафта | M | платное |
+| Подарок как статус («носить») | boxes/star_gift_box.cpp:2838 | gifts/view.rs:493, stickers/status.rs:82, kit/badges.rs:38 | есть | – | – | платное |
+| Коллекции подарков | info/peer_gifts/info_peer_gifts_widget.cpp:1042, info/peer_gifts/info_peer_gifts_collections.cpp:37 | gifts/shelf.rs:389, gifts/shelf.rs:487 | частично | создать, переименовать, удалить, переставить, добавить и убрать подарок; порядок подарков внутри коллекции не меняется, ссылкой на коллекцию не поделиться | S | платное |
+| Уведомления о подарках каналу | info/peer_gifts/info_peer_gifts_widget.cpp:2651 | gifts/shelf.rs:312 | есть | на экране строка не видна: в примере свой канал с подарками не открывается | – | платное |
+| Ссылка на подарок | core/local_url_handlers.cpp:1970 | telegram/deep.rs:125, gifts/view.rs:327 | частично | открывается и копируется; нет окна «Поделиться» | S | платное |
+| Тема чата из подарка | settings/settings_credits_graphics.cpp:1284 | gifts/trade.rs:342, chats/wall.rs:186 | есть | узор из символов подарка на фоне не рисуется | – | платное |
 | Подарки в блокчейне: покупка, продажа, вывод | boxes/star_gift_onchain_buy_box.cpp:358, boxes/star_gift_onchain_sale_box.cpp:279, boxes/transfer_gift_box.cpp:547 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет операций в блокчейне (ближайшее — обычная перепродажа sendResoldGift, api.tl:14050); эталон: payments.buyStarGiftOnchain (boxes/star_gift_onchain_buy_box.cpp:1151). Вывод по ссылке возможен: getUpgradedGiftWithdrawalUrl (api.tl:14100) | – | платное |
 
 ## Premium
@@ -264,13 +264,13 @@
 | Окна лимитов: каналы, закрепы, ссылки, папки, подпись, файл, аккаунты | boxes/premium_limits_box.cpp:535, 573, 666, 987, 1060, 1140 | premium/limits.rs:228, premium/limits.rs:194, premium/limits.rs:218 | частично | нет окна про число аккаунтов: предел остаётся пять для всех; большой файл проверяется при отправке, а не при выборе | S | платное |
 | Подсказки «нужен Premium» на месте | ui/boxes/show_or_premium_box.cpp:83, boxes/premium_preview_box.cpp:1256 | premium/page.rs:389 | есть | в расшифровке голосовых остаётся строка текста | – | платное |
 | Значок Premium у имён | info/profile/info_profile_badge.cpp:96 | kit/badges.rs:93 | есть | – | – | вид |
-| Эмодзи-статус: выбор и снятие | info/profile/info_profile_emoji_status_panel.cpp:40, window/window_main_menu.cpp:115 | stickers/status.rs:80, stickers/status.rs:168 | частично | статусы из коллекционных подарков не предлагаются (stickers/status.rs) | S | платное |
-| Подарочный код Premium: окно, активация, ссылка | boxes/gift_premium_box.cpp:882, 954, core/local_url_handlers.cpp:667 | premium/code.rs:236, premium/code.rs:169, telegram/deep.rs:245 | есть | нет фейерверка после активации; отправка ссылки через окно выбора чата; с Telegram не проверялось | – | платное |
+| Эмодзи-статус: выбор и снятие | info/profile/info_profile_emoji_status_panel.cpp:40, window/window_main_menu.cpp:115 | stickers/status.rs:82, stickers/status.rs:180 | есть | свои коллекционные подарки стоят первыми в списке; на настоящем аккаунте не проверено | – | платное |
+| Подарочный код Premium: окно, активация, ссылка | boxes/gift_premium_box.cpp:882, 954, core/local_url_handlers.cpp:667 | premium/code.rs:209, premium/code.rs:134, telegram/deep.rs:253 | есть | нет фейерверка после активации; отправка ссылки через окно выбора чата; с Telegram не проверялось | – | платное |
 | Розыгрыш: карточка в чате | history/view/media/history_view_giveaway.cpp:104 | premium/giveaway.rs:431, premium/giveaway.rs:387 | есть | подарок и хлопушка картинкой, а не анимацией | – | платное |
 | Розыгрыш: «участвую ли я» | boxes/gift_premium_box.cpp:1123 | premium/giveaway.rs:321, premium/giveaway.rs:367 | есть | – | – | платное |
 | Расшифровка голосовых: бесплатные попытки и Premium | history/view/history_view_transcribe_button.cpp:411 | media/speech.rs:39, media/speech.rs:63 | есть | – | – | платное |
 | Перевод целого чата (полоса сверху) | history/view/history_view_translate_bar.cpp:1 | messages/translate_chat.rs:230, messages/translate_chat.rs:308, messages/translate_chat.rs:370 | есть | каналы с автопереводом сами не переводятся, только по нажатию; в сообщении о скрытии нет кнопки «Отменить», полоса возвращается из меню чата; с Telegram не проверялось | – | платное |
-| Ссылки на предложение Premium и подарок нескольким | core/local_url_handlers.cpp:1946, 1950 | telegram/deep.rs:244 | частично | ссылка на подарок нескольким (premium_multigift) уходит в браузер: окна подарка нескольким нет | S | платное |
+| Ссылки на предложение Premium и подарок нескольким | core/local_url_handlers.cpp:1946, 1950 | telegram/deep.rs:252 | частично | ссылка на подарок нескольким (premium_multigift) уходит в браузер: окна подарка нескольким нет | S | платное |
 
 ## Telegram Business
 

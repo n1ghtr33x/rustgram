@@ -692,6 +692,7 @@ impl Rustgram {
             | Update::QuickReplyShortcutDeleted(_)
             | Update::QuickReplyShortcuts(_)
             | Update::QuickReplyShortcutMessages(_) => self.business_reply_told(update, cx),
+            Update::GiftAuctionState(u) => self.gift_auction_changed(u.state, cx),
             update => self.star_update(update, cx),
         }
         false
