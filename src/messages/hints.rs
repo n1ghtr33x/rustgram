@@ -3,7 +3,9 @@
 //! an emoji that stands alone.
 
 use crate::{
-    kit::{anim, emoji},
+    business::Area,
+    kit::{anim, emoji, lang::{t, tn}},
+    settings::window::Page,
     telegram::{model::{ChatKind, StickerItem, fit}, td::CHANNELS},
     kit::theme::c,
     stickers::options::{Offer, options},
@@ -73,6 +75,9 @@ enum Hint {
     Person(i64),
     /// In a group it has a bot, whose name goes along.
     Command { bot: Option<i64>, name: String, about: String },
+    /// One of the user's own to send, and how many messages it has. Without
+    /// one it leads to the page where they are made.
+    Reply(Option<(i32, String, i32)>),
     Emoji { symbol: String, word: String },
     Tag(String),
     Sticker(StickerItem),
@@ -83,6 +88,7 @@ impl PartialEq for Hint {
         match (self, other) {
             (Self::Person(a), Self::Person(b)) => a == b,
             (Self::Command { bot: a, name: b, .. }, Self::Command { bot: c, name: d, .. }) => (a, b) == (c, d),
+            (Self::Reply(a), Self::Reply(b)) => a == b,
             (Self::Emoji { symbol: a, .. }, Self::Emoji { symbol: b, .. }) => a == b,
             (Self::Tag(a), Self::Tag(b)) => a == b,
             (Self::Sticker(a), Self::Sticker(b)) => a.file == b.file,
@@ -150,6 +156,14 @@ impl Rustgram {
                     about: about.clone(),
                 }));
             }
+            if found.is_empty() && self.editing.is_none() && self.has_replies(id) {
+                self.business_want_replies(cx);
+                let own = self.business.replies.fitting(&query);
+                found.extend(own.into_iter().map(|reply| Hint::Reply(Some((reply.id, reply.name, reply.count)))));
+                if !found.is_empty() {
+                    found.insert(0, Hint::Reply(None));
+                }
+            }
             return self.set_hints(part, query, found);
         }
         if sign == ':' || sign == '#' {
@@ -209,6 +223,23 @@ impl Rustgram {
             });
         })
         .detach();
+    }
+
+    /// Whether quick replies are for this chat: they are for people only, and
+    /// not for those who take stars for a message.
+    fn has_replies(&self, chat: i64) -> bool {
+        let chat = self.chat(chat).filter(|chat| chat.kind == ChatKind::Private && chat.secret.is_none());
+        let chat = chat.filter(|chat| self.stars.fee(chat.id) == Some(0));
+        chat.is_some_and(|chat| chat.peer != self.me && self.people.get(&chat.peer).is_some_and(|person| !person.bot))
+    }
+
+    /// The quick replies have come, or have changed, while a name is written after `/`.
+    pub fn hints_of_replies(&mut self, cx: &mut Context<Self>) {
+        let field = self.composer.read(cx);
+        let asked = field.cursor_alone().and_then(|cursor| asked(field.text(), cursor));
+        if asked.is_some_and(|(_, sign, _)| sign == '/') {
+            self.update_hints(cx);
+        }
     }
 
     /// The commands of all the bots of a group.
@@ -401,7 +432,12 @@ impl Rustgram {
         self.hints.pick = picked
             .filter(|_| same)
             .and_then(|picked| found.iter().position(|hint| *hint == picked))
-            .unwrap_or(if matches!(found.first(), Some(Hint::Sticker(_))) { NONE } else { 0 });
+            .unwrap_or(match found.first() {
+                Some(Hint::Sticker(_)) => NONE,
+                // Inner::clearSel: Enter is for what can be sent.
+                Some(Hint::Reply(None)) => 1,
+                _ => 0,
+            });
         self.hints.scroll.scroll_to_item(self.hints.pick);
         (self.hints.part, self.hints.query, self.hints.found) = (part, query, found);
     }
@@ -512,12 +548,19 @@ impl Rustgram {
         }
         let (text, user) = match hint {
             Hint::Command { bot, name, .. } if !write => {
-                self.composer.update(cx, |field, cx| field.take(cx));
+                // What follows the command stays: FieldAutocomplete::botCommandChosen.
+                self.composer.update(cx, |field, cx| field.erase(part, cx));
                 self.send_plain(self.command_of(bot, &name), cx);
                 cx.notify();
                 return true;
             }
             Hint::Command { bot, name, .. } => (self.command_of(bot, &name), None),
+            Hint::Reply(Some((_, name, _))) if write => (format!("/{name}"), None),
+            Hint::Reply(reply) => {
+                self.take_reply_hint(reply, part, cx);
+                cx.notify();
+                return true;
+            }
             Hint::Sticker(_) => return false,
             Hint::Emoji { symbol, .. } => (symbol, None),
             Hint::Tag(tag) => (format!("#{tag}"), None),
@@ -534,6 +577,23 @@ impl Rustgram {
         self.composer.update(cx, |field, cx| field.complete(part, &text, user, cx));
         cx.notify();
         true
+    }
+
+    /// processShortcut: the messages go to the open chat at once. Only the name
+    /// leaves the field, and the rest of what is written there stays.
+    fn take_reply_hint(&mut self, reply: Option<(i32, String, i32)>, part: Range<usize>, cx: &mut Context<Self>) {
+        let Some((id, ..)) = reply else {
+            return self.star_with_window(cx, |this, window, cx| {
+                this.open_settings(window, cx);
+                this.turn_to(Page::Business(Area::Replies), window, cx)
+            });
+        };
+        if !self.may_have_status() {
+            return self.premium_needed("business", t("lng_business_about_quick_replies").into(), cx);
+        }
+        let Some(chat) = self.selected else { return };
+        self.composer.update(cx, |field, cx| field.erase(part, cx));
+        self.business_reply_to(chat, id, cx);
     }
 
     /// A command as it is sent: several bots may have the same one.
@@ -672,6 +732,13 @@ impl Rustgram {
                 }
                 Hint::Command { bot, name, about } => {
                     (bot.map(face_of), self.command_of(*bot, name), about.clone())
+                }
+                Hint::Reply(reply) => {
+                    let (name, about) = match reply {
+                        Some((_, name, count)) => (format!("/{name}"), tn("lng_forum_messages", *count as i64, &[])),
+                        None => (t("lng_replies_edit_button").into(), String::new()),
+                    };
+                    (reply.is_some().then(|| face_of(self.me)), name, about)
                 }
                 // They have a strip of their own.
                 Hint::Emoji { .. } => continue,

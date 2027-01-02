@@ -413,6 +413,7 @@ impl Rustgram {
             || self.albums.menu.take().is_some()
             || self.sets.menu.take().is_some()
             || self.gifts.menu.take().is_some()
+            || self.business.bars.menu.take().is_some()
             || self.panel_escape(window, cx)
             || self.forums.menu.take().is_some()
             || self.folder_menu.take().is_some()

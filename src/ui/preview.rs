@@ -230,9 +230,9 @@ impl Rustgram {
 
     /// For messages that are shown somewhere else than in their open chat: in
     /// a preview and in the recent actions. Nothing in them moves by itself.
-    pub fn plain_context(&self, chat: &Chat, width: f32, scale: f32, cx: &mut Context<Self>) -> RowContext {
+    pub fn plain_context(&self, chat: i64, width: f32, scale: f32, cx: &mut Context<Self>) -> RowContext {
         RowContext {
-            chat: chat.id,
+            chat,
             covered: self.viewer_covers() || self.story.is_some(),
             // Everybody has a name and a photo here, also in a channel.
             kind: ChatKind::Group,
@@ -258,7 +258,7 @@ impl Rustgram {
             selecting: self.selecting.clone(),
             marked: None,
             chosen: None,
-            kept: self.media_kept(chat.id),
+            kept: self.media_kept(chat),
         }
     }
 
@@ -289,7 +289,7 @@ impl Rustgram {
             // Its own: a spoiler that was opened in the chat is closed here.
             selecting: Selected::default(),
             strangers: Default::default(),
-            ..self.plain_context(chat, SIZE.0, scale, cx)
+            ..self.plain_context(id, SIZE.0, scale, cx)
         });
         let (view, own) = (cx.weak_entity(), cx.entity_id());
         let more = Rc::new(RowMore::default());

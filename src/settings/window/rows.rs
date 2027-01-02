@@ -424,14 +424,25 @@ pub fn note_link(
     link: &str,
     press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let from = text.find(link).unwrap_or(0);
-    let range = from..from + link.len();
+    note_links(id, text, &[link], move |_, window, cx| press(&ClickEvent::default(), window, cx))
+}
+
+/// The same with several of them, in the order of the text; `press` is given
+/// which one it was.
+pub fn note_links(
+    id: &'static str,
+    text: String,
+    links: &[&str],
+    press: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let range = |link: &&str| {
+        let from = text.find(link).unwrap_or(0);
+        from..from + link.len()
+    };
+    let ranges: Vec<_> = links.iter().map(range).collect();
     let look = HighlightStyle { color: Some(c("windowActiveTextFg")), ..Default::default() };
-    let styled = StyledText::new(text).with_highlights([(range.clone(), look)]);
-    note(
-        InteractiveText::new(id, styled)
-            .on_click(vec![range], move |_, window, cx| press(&ClickEvent::default(), window, cx)),
-    )
+    let styled = StyledText::new(text).with_highlights(ranges.iter().map(|range| (range.clone(), look)));
+    note(InteractiveText::new(id, styled).on_click(ranges, press))
 }
 
 pub fn head(label: &'static str) -> Div {

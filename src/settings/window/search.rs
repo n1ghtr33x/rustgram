@@ -46,7 +46,7 @@ enum To {
 
 /// The pages that have rows of their own to be found. The others are lists of
 /// people, chats and files.
-const PAGES: [Page; 22] = [
+const PAGES: [Page; 23] = [
     Page::Main,
     Page::Account,
     Page::Notifications,
@@ -69,6 +69,7 @@ const PAGES: [Page; 22] = [
     Page::System,
     Page::Language,
     Page::Stars { ton: false },
+    Page::Business(Area::Home),
 ];
 
 /// Other words for the rows, in both languages: the keywords of the entries
@@ -81,6 +82,15 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("settings-folders", "фильтры вкладки folders filters tabs"),
     ("settings-stickers", "эмодзи наклейки stickers emoji sets"),
     ("settings-data", "кэш загрузка файлы data storage cache download files"),
+    ("settings-business", "бизнес компания магазин business company shop"),
+    ("business-greeting", "приветствие привет новые клиенты greeting hello welcome"),
+    ("business-away", "отсутствие нет на месте автоответ отпуск away absence auto reply"),
+    ("business-replies", "быстрые ответы шаблоны команды quick replies templates shortcuts"),
+    ("business-links", "ссылка на чат переходы qr chat link clicks"),
+    ("business-intro", "вступление начальная страница пустой чат стикер start page intro empty chat"),
+    ("business-bots", "чат-бот автоматизация автоответчик chatbot automation bot"),
+    ("business-hours", "расписание график открыто закрыто часовой пояс schedule open closed time zone"),
+    ("business-location", "адрес карта место address map place"),
     ("settings-system", "продвинутые автозапуск трей advanced system startup tray windows"),
     ("settings-shortcuts", "горячие клавиши keyboard shortcuts hotkeys keys"),
     ("settings-devices", "микрофон динамики веб камера звонки devices microphone speakers camera calls"),

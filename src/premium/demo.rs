@@ -26,6 +26,7 @@ impl Rustgram {
                 self.premium_needed(name, about.into(), cx)
             }
             Some(("giveaway", chat)) => self.giveaway_make(chat.parse().unwrap_or(9300), None, window, cx),
+            Some(("business", page)) => self.business_demo_open(page, window, cx),
             Some(("colors", chat)) => self.ask_colors(chat.parse().ok(), window, cx),
             Some(("limit", kind)) => {
                 use super::limits::Kind;

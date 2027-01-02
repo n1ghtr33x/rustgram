@@ -325,6 +325,7 @@ impl Rustgram {
         self.add_demo_shared();
         self.premium_demo();
         self.ad_demo();
+        self.business_demo(cx);
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:
