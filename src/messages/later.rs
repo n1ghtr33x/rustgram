@@ -374,15 +374,17 @@ impl Rustgram {
         if let Some((_, then)) = &when.then {
             return then(self, at, window, cx);
         }
+        // DefaultScheduleSend: with Ctrl it goes without a sound.
+        let how = How { quiet: window.modifiers().control.then_some(true), at: Some(at), ..How::default() };
         if matches!(self.dialog, Some(Dialog::Forward { .. })) {
             // Whatever keeps it back is told in place of this.
             self.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
-            return self.passing_submit(How { at: Some(at), ..How::default() }, window, cx);
+            return self.passing_submit(how, window, cx);
         }
         let Some(message) = when.message else {
             if self.selected == Some(when.chat) {
                 self.notify_user(say("own_will_be_sent", &[("value", &model::exact(at))]), cx);
-                self.send_as(How { at: Some(at), ..How::default() }, window, cx);
+                self.send_as(how, window, cx);
             }
             return;
         };

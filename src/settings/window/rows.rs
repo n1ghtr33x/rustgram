@@ -324,16 +324,29 @@ pub fn locked_choice(id: impl Into<SharedString>, label: impl Into<SharedString>
 
 /// A line that is pressed or pulled to a part of its length. `change` hears
 /// every new part, and whether the mouse has let go: Ui::MediaSlider, as in
-/// media/player_bar.rs
+/// media/player_bar.rs. The keys move it by a hundredth.
 pub fn slider(
     id: &'static str,
     value: f32,
     change: impl Fn(&(f32, bool), &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    slider_of(id, value, 100, change)
+}
+
+/// The same for a line of so many steps, one of which is what a key moves it
+/// by: ContinuousSlider::keyPressEvent. The other arrows and the pages lead to
+/// other rows, as in settings_key_navigation.cpp.
+pub fn slider_of(
+    id: &'static str,
+    value: f32,
+    steps: usize,
+    change: impl Fn(&(f32, bool), &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     const LINE: f32 = 3.;
     const MARK: f32 = 15.;
     let change = Rc::new(change);
-    canvas(
+    let by_key = change.clone();
+    let line = canvas(
         |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
         move |area: Bounds<Pixels>, hitbox, window, _| {
             // Where it is held, if it is
@@ -384,9 +397,24 @@ pub fn slider(
                 }
             });
         },
-    )
-    .flex_1()
-    .h(px(24.))
+    );
+    let stop = div().id((id, 1usize)).flex_1().h(px(24.)).rounded(px(4.)).child(line.size_full());
+    crate::ui::key_stop(stop, "windowBgOver").on_key_down(move |event, window, cx| {
+        let by = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "right" => 1. / steps as f32,
+            "left" => -1. / steps as f32,
+            "home" => -1.,
+            "end" => 1.,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let to = (value + by).clamp(0., 1.);
+        if to != value {
+            by_key(&(to, false), window, cx);
+            by_key(&(to, true), window, cx);
+        }
+    })
 }
 
 /// A note with words inside of it that can be pressed

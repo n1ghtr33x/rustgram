@@ -2,6 +2,7 @@
 //! way of a chosen one to its place.
 
 use crate::{
+    app::keys::Keys,
     kit::{anim, emoji, icons::icon, theme::c},
     messages::interact::short_count,
     telegram::model::{Chat, ChatKind, Message, Reaction, ReactionKind},
@@ -574,6 +575,8 @@ struct Strip {
     pill: Bounds<Pixels>,
     /// The icon under the mouse
     over: Option<usize>,
+    /// The cell that the keys have come to
+    key: Option<usize>,
     /// When it was asked to open wide
     open: Option<Instant>,
     scroll: ScrollHandle,
@@ -625,6 +628,38 @@ pub fn on_strip(at: Point<Pixels>) -> bool {
     STRIP.with_borrow(|strip| !strip.kinds.is_empty() && strip.pill.contains(&at))
 }
 
+/// Where a key of the wide strip leads: MoveEmojiKeyboardSelection. A page has
+/// so many rows.
+fn strip_to(key: &str, now: Option<usize>, count: usize, columns: usize, page: usize) -> usize {
+    let last = count - 1;
+    let Some(at) = now else { return if key == "end" { last } else { 0 } };
+    let down = |rows: usize| (at / columns + rows).min(last / columns) * columns + at % columns;
+    let up = |rows: usize| (at / columns).saturating_sub(rows) * columns + at % columns;
+    let to = match key {
+        "home" => 0,
+        "end" => last,
+        "left" => at.saturating_sub(1),
+        "right" => at + 1,
+        "up" => up(1),
+        "pageup" => up(page),
+        "pagedown" => down(page),
+        _ => down(1),
+    };
+    to.min(last)
+}
+
+/// Whether the keys are in the strip and not in the menu below it
+pub fn strip_led() -> bool {
+    STRIP.with_borrow(|strip| strip.key.is_some())
+}
+
+/// Scrolls the wide strip to a row that the keys have come to.
+fn show_cell(strip: &Strip, row: usize) {
+    let (view, now) = (strip.scroll.bounds().size.height, -strip.scroll.offset().y);
+    let (top, bottom) = (px(row as f32 * CELL), px((row + 1) as f32 * CELL));
+    strip.scroll.set_offset(point(px(0.), -now.min(top).max(bottom - view)));
+}
+
 /// Moves the corner of a menu so that there is room for the strip over it.
 fn room_above(at: Point<Pixels>, high: f32, window: Size<Pixels>) -> Point<Pixels> {
     let least = crate::ui::TITLE + 8. + EXTEND.1;
@@ -658,6 +693,81 @@ impl Rustgram {
         self.want_reactions(chat, message, cx, move |_, kinds, _| lay_strip(message, kinds));
     }
 
+    /// A key for the strip of the menu that is open: Selector::handleMenuKey.
+    /// `past` when an arrow has come to an end of the menu, which leads into
+    /// the strip. Returns whether the strip has taken it.
+    pub fn strip_key(&mut self, key: &str, past: bool, cx: &mut Context<Self>) -> bool {
+        let moves = matches!(key, "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown" | "tab");
+        let acts = matches!(key, "enter" | "space");
+        // Another menu may be open now, over the same message.
+        let mine = self.menu.as_ref().is_some_and(|menu| !menu.offered.is_empty());
+        let again = Keys::repeats(cx);
+        let chosen = STRIP.with_borrow_mut(|strip| {
+            let count = strip.kinds.len();
+            if !mine || count == 0 || !(moves || acts) {
+                return Err(false);
+            }
+            let (columns, _) = strip_place(strip.menu, count, strip.window);
+            let line = columns - usize::from(count > columns);
+            if strip.open.is_some() {
+                let Some(at) = strip.key.filter(|_| acts) else {
+                    // It takes no key while it opens.
+                    if moves && strip.opened() >= EXPAND + EXPAND_SCALE {
+                        let page = (strip.scroll.bounds().size.height.as_f32() / CELL) as usize;
+                        let to = strip_to(key, strip.key, count, columns, page.max(1));
+                        strip.key = Some(to);
+                        show_cell(strip, to / columns);
+                    }
+                    return Err(true);
+                };
+                return if again { Err(true) } else { Ok(at) };
+            }
+            let Some(at) = strip.key else {
+                strip.key = past.then_some(0);
+                return Err(past);
+            };
+            match key {
+                "left" | "right" | "home" | "end" => {
+                    strip.key = Some(strip_to(key, Some(at), columns, columns, 1));
+                    Err(true)
+                }
+                "enter" | "space" if again => Err(true),
+                "enter" | "space" if at < line => Ok(at),
+                "enter" | "space" => {
+                    (strip.open, strip.key) = (Some(Instant::now()), None);
+                    Err(true)
+                }
+                // Back into the menu
+                "up" | "down" => {
+                    strip.key = None;
+                    Err(false)
+                }
+                _ => Err(false),
+            }
+        });
+        let at = match chosen {
+            Ok(at) => at,
+            Err(taken) => {
+                cx.notify();
+                return taken;
+            }
+        };
+        let (message, kind, from) = STRIP.with_borrow(|strip| {
+            let (columns, closed) = strip_place(strip.menu, strip.kinds.len(), strip.window);
+            let middle = |n: usize| (n as f32 + 0.5) * CELL;
+            let at_cell = point(px(STRIP_SKIP + middle(at % columns)), px(4. + middle(at / columns)));
+            let side = px(IMAGE * OVER);
+            let place = closed.origin + at_cell + strip.scroll.offset();
+            (strip.message, strip.kinds[at].clone(), Bounds::centered_at(place, size(side, side)))
+        });
+        // The key does nothing in what comes to have the focus.
+        Keys::spend(cx);
+        if let Some(chat) = self.selected {
+            self.react_from(chat, message, kind, Some(from), cx);
+        }
+        true
+    }
+
     /// The strip itself, `t` of the way to its full width.
     fn strip_view(&self, strip: &Strip, t: f32, cx: &mut Context<Self>) -> Option<(AnyElement, Bounds<Pixels>)> {
         let (chat, message, scale, kinds) = (self.selected?, strip.message, strip.scale, &strip.kinds);
@@ -680,7 +790,7 @@ impl Rustgram {
         let seen = least + (wide - least) * t;
 
         let cell = |(i, kind): (usize, &ReactionKind)| {
-            let on = strip.over == Some(i);
+            let on = strip.over == Some(i) || (!whole && strip.key == Some(i));
             let picture = self.reaction_icon(kind, IMAGE, on, scale);
             // The rows that open come up when there is room for them.
             let from = EXPAND * ((i / columns) as f32 * CELL / full).min(1.);
@@ -700,11 +810,12 @@ impl Rustgram {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .when(strip.key == Some(i), |el| el.bg(c("windowBgOver")).rounded(px(8.))) // emojiPanRadius
                 .child(canvas(move |bounds, _, _| note.set(bounds), |_, _, _, _| {}).absolute().inset_0())
                 .child(picture)
                 .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                     STRIP.with_borrow_mut(|strip| match on {
-                        true => strip.over = Some(i),
+                        true => (strip.over, strip.key) = (Some(i), None),
                         false if strip.over == Some(i) => strip.over = None,
                         false => {}
                     });
@@ -729,6 +840,7 @@ impl Rustgram {
                 .size(px(CELL))
                 .opacity(1. - faded)
                 .cursor_pointer()
+                .when(strip.key == Some(line), |el| el.bg(c("windowBgOver")).rounded(px(8.)))
                 .child(icon("chat_reactions_round_big", c("windowBgRipple"), scale).absolute().left(px(4.)).top(px(4.)))
                 .child(icon("chat_reactions_expand_panel", c("windowSubTextFg"), scale).absolute().left(px(4.)).top(px(4.)))
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -895,6 +1007,18 @@ mod tests {
             assert!((0.5..=1.).contains(&copy.lasts) && copy.at(1.).is_none());
             assert!(copy.at(0.25).is_some_and(|(_, _, large)| (0.6..=0.9).contains(&large)));
         }
+    }
+
+    #[test]
+    fn the_keys_go_through_the_wide_strip() {
+        // Three rows of seven, and two in the last one
+        let to = |key, now| strip_to(key, now, 16, 7, 2);
+        assert_eq!(["down", "end"].map(|key| to(key, None)), [0, 15]);
+        assert_eq!(["left", "up", "pageup"].map(|key| to(key, Some(0))), [0; 3]);
+        assert_eq!(["right", "down", "pagedown"].map(|key| to(key, Some(3))), [4, 10, 15]);
+        assert_eq!(["right", "down", "up", "home"].map(|key| to(key, Some(15))), [15, 15, 8, 0]);
+        // From one line to the next
+        assert_eq!([to("right", Some(6)), to("left", Some(7))], [7, 6]);
     }
 
     #[test]

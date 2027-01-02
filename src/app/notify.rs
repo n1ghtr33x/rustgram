@@ -4,6 +4,7 @@
 
 use crate::{
     app::accounts::Ask,
+    app::rooms::Kind,
     app::system_notes::{self, Act, Words},
     kit::anim::{self, Run},
     kit::emoji, app::hidden,
@@ -1441,8 +1442,14 @@ impl Popup {
         let close = self.closing(id);
         let (chat, message) = (note.chat, note.message);
         let (main, all) = (self.main.clone(), self.all.clone());
-        let open = move |cx: &mut App| {
-            let _ = main.update(cx, |_, cx| cx.emit(Ask::Open { chat, message }));
+        // With Ctrl in a window of its own: Manager::openNotificationMessage
+        let open = move |apart: bool, cx: &mut App| {
+            let _ = main.update(cx, |main, cx| {
+                cx.emit(match apart {
+                    true => Ask::Window(main.number, Kind::Chat(chat), message),
+                    false => Ask::Open { chat, message },
+                })
+            });
             all.close(id, cx);
         };
         let kind = match note.kind {
@@ -1459,7 +1466,7 @@ impl Popup {
             .w_full()
             .h(px(HEIGHT - 2.))
             .cursor_pointer()
-            .on_click(move |_, _, cx| open(cx))
+            .on_click(move |event, _, cx| open(event.modifiers().control, cx))
             // The border takes one pixel everywhere.
             .child(
                 avatar(note.chat, &note.title, note.photo.as_ref(), PHOTO)

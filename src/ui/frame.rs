@@ -307,6 +307,7 @@ impl Render for Rustgram {
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if this.viewer_covers() {
                     this.copy_shot(cx);
+                } else if this.proxies_key(false, cx) {
                 } else if !this.chosen.ids.is_empty() {
                     // copySelectedText: the chosen messages are copied whole.
                     this.copy_chosen(cx);
@@ -390,7 +391,9 @@ impl Rustgram {
     /// Esc closes one thing at a time, from the top.
     pub fn key_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.focus_handle(cx).is_focused(window);
-        if self.take_hints()
+        if self.menu_back()
+            || self.chips_key("escape", window, cx)
+            || self.take_hints()
             || self.take_inline()
             || self.close_room_menus()
             || self.close_corner_menu()
@@ -426,7 +429,9 @@ impl Rustgram {
                 None => self.settings_back(window, cx),
             }
         } else if !self.articles.is_empty() {
-            self.leave_article(window, cx);
+            if !self.article_found_shut(window, cx) {
+                self.leave_article(window, cx);
+            }
         } else if !self.photos.is_empty() {
             if !self.editor_back(window, cx) {
                 self.cancel_photos(window, cx);
@@ -595,6 +600,9 @@ impl Rustgram {
 
     /// Ctrl+V while nothing has the focus pastes where a letter would go.
     fn key_paste_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.proxies_key(true, cx) {
+            return;
+        }
         let busy = self.recordings.current.is_some() || menu_shown(window, cx) || self.keys_covered(cx);
         let nowhere = !self.root_focus.is_focused(window) || busy;
         let Some(field) = self.field_away(window).filter(|_| !nowhere) else { return cx.propagate() };
@@ -607,11 +615,28 @@ impl Rustgram {
     /// with the focus when Enter or the space bar goes up.
     pub fn page_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let writing = typing(window);
+        // The keys stay among the rows of the settings, or in a box that they
+        // have opened: what lies under it has stops too. A page for signing in
+        // has the window to itself.
+        let page = self.media_box_focus(window).or_else(|| self.settings.is_some().then(|| page_focus(cx)));
+        let line = crate::kit::scroll::stop_step(key, window).filter(|_| page.is_some() && !writing);
         let steps = match key {
+            _ if line.is_some() => line.unwrap_or_default(),
             "tab" if shift => -1,
             "tab" => 1,
+            // From the field that looks through a page they go to its rows:
+            // ForwardListNavigation. What comes here the field has no use for.
+            "down" | "pagedown" if writing && page.is_some() => 1,
+            "up" | "pageup" if writing && page.is_some() => -1,
             // In a field the arrows belong to its text.
             _ if writing => return false,
+            // Rows::keyPressEvent of language_box.cpp
+            "home" | "end" if let Some(page) = &page => {
+                window.focus(page, cx);
+                step_focus(key == "home", page, window, cx);
+                cx.notify();
+                return true;
+            }
             "down" => 1,
             "up" => -1,
             // kPageSkip of settings_key_navigation.cpp
@@ -629,17 +654,12 @@ impl Rustgram {
             }
             _ => return false,
         };
-        // The keys stay among the rows of the settings: what lies under them
-        // has stops too. A page for signing in has the window to itself.
-        // ponytail: a row that the arrows come to outside of what is seen is
-        // not scrolled to; GPUI does not tell where the focus is drawn.
-        let page = self.settings.is_some().then(|| page_focus(cx));
         for _ in 0..i32::abs(steps) {
             let before = window.focused(cx);
             match &page {
                 Some(page) => {
                     let past = step_focus(steps > 0, page, window, cx);
-                    let before = before.filter(|before| past && steps.abs() > 1 && page.contains(before, window));
+                    let before = before.filter(|before| past && key.starts_with("page") && page.contains(before, window));
                     // A whole page of rows ends at the last one: KeyNavigation::select.
                     if let Some(before) = before {
                         window.focus(&before, cx);

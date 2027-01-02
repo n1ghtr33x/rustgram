@@ -107,7 +107,22 @@ impl Rustgram {
         chats
     }
 
-    fn search_to(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    /// The tab after the one that is shown, or before it, while there are any:
+    /// swipeTabFinishData. The list of downloads is a page and not a tab.
+    pub fn search_tab_beside(&self, next: bool) -> Option<Tab> {
+        // Nothing is beside the search in one chat.
+        if self.global.inside.is_some() {
+            return None;
+        }
+        let mut tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|tab| *tab != Tab::Downloads).collect();
+        if !next {
+            tabs.reverse();
+        }
+        let now = self.search_tab();
+        tabs.into_iter().skip_while(|tab| *tab != now).nth(1)
+    }
+
+    pub fn search_to(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if tab == Tab::Downloads {
             return self.open_downloads(window, cx);
         }

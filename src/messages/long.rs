@@ -3,7 +3,7 @@
 
 use crate::{
     messages::{
-        quotes::Quoted,
+        quotes::Replied,
         rich::{Entity, Kind},
     },
     telegram::{
@@ -15,7 +15,7 @@ use crate::{
 use gpui::Context;
 use std::ops::Range;
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, MessageTopic},
+    enums::{InputMessageContent, MessageTopic},
     functions, types,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -107,8 +107,7 @@ pub struct Letter {
     text: Written,
     /// Those that have not gone yet, with how their links are shown
     parts: Vec<(Range<usize>, Option<types::LinkPreviewOptions>)>,
-    answered: Option<i64>,
-    quoted: Option<Quoted>,
+    replied: Option<Replied>,
 }
 
 impl Letter {
@@ -128,10 +127,7 @@ impl Letter {
             let mut text = self.text.part(&part).write();
             markdown(&mut text, client).await;
             let content = types::InputMessageText { text, link_preview_options, clear_draft: false };
-            let answer = self.answered.map(|message_id| {
-                let quote = self.quoted.as_ref().map(Quoted::write);
-                InputMessageReplyTo::Message(types::InputMessageReplyToMessage { message_id, quote, checklist_task_id: 0 })
-            });
+            let answer = self.replied.as_ref().map(Replied::write);
             let content = InputMessageContent::InputMessageText(content);
             functions::send_message(chat, topic.clone(), answer, options.clone(), content, client).await?;
             self.parts.remove(0);
@@ -164,7 +160,7 @@ impl Rustgram {
     /// A text without links that the composer knows something of
     pub fn letter(&self, text: Written) -> Letter {
         let parts = ranges(&text, self.text_limit(false)).into_iter().map(|part| (part, None)).collect();
-        Letter { text, parts, answered: None, quoted: None }
+        Letter { text, parts, replied: None }
     }
 
     /// What was in the composer, with the choices that were made for it
@@ -173,7 +169,10 @@ impl Rustgram {
         for (part, options) in &mut letter.parts {
             *options = self.link_options(&letter.text.text[part.clone()]);
         }
-        (letter.answered, letter.quoted) = (answered, answered.and_then(|id| self.take_quoted(id)));
+        letter.replied = match answered {
+            Some(id) => Some(Replied::Here(id, self.take_quoted(id))),
+            None => self.passing_away_take().map(Box::new).map(Replied::Away),
+        };
         letter
     }
 
@@ -195,11 +194,12 @@ impl Rustgram {
     pub fn letter_back(&mut self, chat: i64, root: i64, letter: Letter, cx: &mut Context<Self>) {
         if let Some((first, _)) = letter.parts.first() {
             let left = letter.text.part(&(first.start..letter.text.text.len()));
-            self.give_back(chat, root, &left, letter.answered.unwrap_or(0), cx);
+            let answered = letter.replied.as_ref().and_then(Replied::here);
+            self.give_back(chat, root, &left, answered.unwrap_or(0), cx);
         } else if !letter.text.text.is_empty() {
             return;
         }
-        self.answer_back(chat, root, letter.answered, letter.quoted, cx);
+        self.answer_back(chat, root, letter.replied, cx);
     }
 }
 

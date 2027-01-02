@@ -105,7 +105,8 @@ impl Rustgram {
     pub fn star_price_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let chat = self.selected.filter(|chat| self.stars.sells.contains(chat))?;
         let fits = |photo: &crate::media::attach::Attachment| !photo.plain && photo.spoken.is_none();
-        if self.as_files || self.editing.is_some() || !self.photos.iter().all(fits) || self.letters.holds(chat) {
+        let other = self.story.is_some() || self.editing.is_some();
+        if self.as_files || other || !self.photos.iter().all(fits) || self.letters.holds(chat) {
             return None;
         }
         let price = self.stars.price;

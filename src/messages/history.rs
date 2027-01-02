@@ -941,10 +941,14 @@ impl Rustgram {
                 this.go_down(event.modifiers().control, cx)
             }));
         let [(mentions, mention), (reactions, reaction)] = self.thing_buttons(scale, cx);
-        let wanted = [away, mentions, reactions].map(f32::from);
+        let stash = crate::kit::tooltip::tip(round_button("stash", "history_stash", scale), t("lng_stash_restore"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.key_stash_message(window, cx);
+            }));
+        let wanted = [away, mentions, reactions, self.has_stash(cx)].map(f32::from);
         let id = ("corner-buttons", chat.id as u64);
         let corner = div().absolute().inset_0();
-        let buttons = anim::follow(id, wanted, TO_DOWN_DURATION, corner, move |el, [down_in, mention_in, reaction_in]| {
+        let buttons = anim::follow(id, wanted, TO_DOWN_DURATION, corner, move |el, [down_in, mention_in, reaction_in, stash_in]| {
             // A button is 52 by 62 with its circle at (5, 15), and stands
             // historyToDownPosition (12, 10) from the corner; the next one
             // is historyUnreadThingsSkip 4 above it.
@@ -955,6 +959,9 @@ impl Rustgram {
                 .children(there(mention_in, mention).map(|el| el.right(from_side(mention_in)).bottom(px(above))))
                 .children(there(reaction_in, reaction).map(|el| {
                     el.right(from_side(reaction_in)).bottom(px(above + 66. * mention_in))
+                }))
+                .children(there(stash_in, stash).map(|el| {
+                    el.right(from_side(stash_in)).bottom(px(above + 66. * (mention_in + reaction_in)))
                 }))
         });
         Some(buttons.into_any_element())

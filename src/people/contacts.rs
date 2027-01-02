@@ -391,6 +391,13 @@ impl Rustgram {
                         this.close_boxes(window, cx);
                         this.write_to(id, window, cx);
                     }))
+                    // ContactsListController::rowMiddleClicked
+                    .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.is_middle_click() {
+                            this.close_boxes(window, cx);
+                            this.write_to_apart(id, window, cx);
+                        }
+                    }))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| {
                         this.contacts_list(|list| toggle(&mut list.chosen, id), cx)
                     }))

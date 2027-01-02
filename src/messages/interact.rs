@@ -113,6 +113,7 @@ impl Rustgram {
                 self.open_telegram_link(url, hidden, window, cx)
             }
             Link::Url(url) => self.open_address(&url, cx),
+            Link::Hidden(url) if window.modifiers().control => self.open_address(&url, cx),
             // The words may promise something else than the address.
             Link::Hidden(url) => match web_address(&url) {
                 Some(url) => self.ask(Dialog::Open(url), window, cx),

@@ -11,9 +11,9 @@ use crate::{
     },
     messages::later::FOREVER,
     settings::tunes::{USUAL, Whose},
-    ui::{Rustgram, menu_item, popup},
+    ui::{Rustgram, menu_item, menu_more, popup},
 };
-use gpui::{AnyElement, Context, Div, Entity, Focusable, FontWeight, Pixels, Point, ScrollEvent, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Entity, Focusable, FontWeight, Pixels, Point, ScrollEvent, Stateful, Window, div, prelude::*, px};
 use std::collections::HashSet;
 use tdlib_rs::functions;
 
@@ -68,6 +68,8 @@ pub struct Quiet {
     silent: HashSet<i64>,
     /// The menu that `mute_menu` has taken the place of: whose, and where
     menu: Option<(Thread, Point<Pixels>)>,
+    /// Whether it is an entry of that menu that has opened it
+    inner: bool,
 }
 
 /// SessionSettings::addMutePeriod: the last two spans, the shorter one first
@@ -160,16 +162,40 @@ impl Rustgram {
         self.attempt(t("own_settings_failed"), cx, request);
     }
 
+    pub fn mute_open(&mut self, thread: Thread, at: Point<Pixels>, cx: &mut Context<Self>) {
+        (self.chat_list.quiet.menu, self.chat_list.quiet.inner) = (Some((thread, at)), false);
+        cx.notify();
+    }
+
     /// The entry of the menu of a chat that opens `mute_menu`:
     /// PeerMenuAddMuteSubmenuAction
-    pub fn mute_open(&mut self, thread: Thread, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.chat_list.quiet.menu = Some((thread, at));
-        cx.notify();
+    pub fn mute_item(
+        &self,
+        entry: Stateful<Div>,
+        thread: Thread,
+        at: Point<Pixels>,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        menu_more(entry, scale, cx, move |this, cx| {
+            this.mute_open(thread, at, cx);
+            this.chat_list.quiet.inner = true;
+        })
+    }
+
+    /// Back to the menu that this one was opened from
+    pub fn mute_back(&mut self) -> bool {
+        let shown = self.chat_menu.is_some() || self.forums.menu.is_some();
+        let inner = self.chat_list.quiet.inner && shown;
+        if inner {
+            self.mute_forget();
+        }
+        inner
     }
 
     /// The next menu of a chat or a topic is the usual one.
     pub fn mute_forget(&mut self) {
-        self.chat_list.quiet.menu = None;
+        (self.chat_list.quiet.menu, self.chat_list.quiet.inner) = (None, false);
     }
 
     fn mute_close(&mut self) {

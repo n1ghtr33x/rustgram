@@ -36,8 +36,8 @@ pub struct Body {
     /// The text and the cursor from before the marked text came
     composing: Option<(Written, usize)>,
     pub history: History,
-    /// The last replacement made while typing: where it stands and what was typed
-    replaced: Option<(Range<usize>, String)>,
+    /// The replacements made while typing: where they stand and what was typed
+    replaced: Vec<(Range<usize>, String)>,
 }
 
 /// How typed text joins the steps before it: over a selection and for a
@@ -145,7 +145,8 @@ impl Body {
     /// Makes the body hold a text. The history does not hear of it.
     pub fn set(&mut self, new: Written, cursor: usize) {
         (self.content, self.entities) = (new.text, new.entities);
-        (self.marked, self.composing, self.replaced) = (None, None, None);
+        (self.marked, self.composing) = (None, None);
+        self.replaced.clear();
         self.move_to(cursor);
     }
 
@@ -170,8 +171,21 @@ impl Body {
     /// Puts `new` in place of a part of the text and the cursor after it. The
     /// history does not hear of it.
     fn change(&mut self, part: &Range<usize>, new: &Written) {
+        // What is written at an edge of a quote or of a block of code belongs
+        // to it, as the rest of its line does.
+        let around = |entity: &Entity| {
+            let Range { start, end } = entity.range;
+            is_block(&entity.kind) && start <= part.start && part.end <= end && entity.range != *part
+        };
+        let mixed = new.entities.iter().any(|entity| is_block(&entity.kind));
+        let block = self.entities.iter().position(around).filter(|_| self.rich && !mixed);
+        let block = block.map(|at| (at, self.entities.remove(at)));
         self.content.replace_range(part.clone(), &new.text);
         written::replace(&mut self.entities, part, new.text.len());
+        if let Some((at, mut block)) = block {
+            block.range.end = block.range.end - part.len() + new.text.len();
+            self.entities.insert(at.min(self.entities.len()), block);
+        }
         if self.rich {
             written::insert(&mut self.entities, part.start, &new.entities);
         }
@@ -179,7 +193,7 @@ impl Body {
         let grown = new.text.len();
         let followed =
             |(range, what): (Range<usize>, String)| Some((follow(range, part, grown)?, what));
-        self.replaced = self.replaced.take().and_then(followed);
+        self.replaced = std::mem::take(&mut self.replaced).into_iter().filter_map(followed).collect();
         self.marked = None;
         self.move_to(part.start + grown);
     }
@@ -193,6 +207,51 @@ impl Body {
         self.note(part.start, part.start + new.text.len(), step);
         self.change(&part, new);
         true
+    }
+
+    /// Enter. In a quote or a block of code the new line belongs to it, and
+    /// the third empty one at its beginning or at its end leads out of it:
+    /// trippleEnterExitBlock.
+    pub fn newline(&mut self) {
+        self.edit(self.selected.clone(), &"\n".to_string().into(), Step::Alone);
+        let at = self.cursor();
+        let block = |entity: &&mut Entity| {
+            let Range { start, end } = entity.range;
+            is_block(&entity.kind) && end - start > 3 && (at == start + 3 || at == end)
+        };
+        let empty = self.content[..at].ends_with("\n\n\n");
+        let Some(block) = self.entities.iter_mut().find(block).filter(|_| empty) else { return };
+        // One line is left of the three, and it is outside.
+        let first = at == block.range.start + 3;
+        if first {
+            block.range.start = at;
+        } else {
+            block.range.end = at - 3;
+        }
+        let entities = self.entities.clone();
+        self.change(&(at - 2..at), &Written::default());
+        self.entities = entities;
+        let moved = |place: usize| if place >= at { place - 2 } else { place.min(at - 2) };
+        for entity in &mut self.entities {
+            entity.range = moved(entity.range.start)..moved(entity.range.end);
+        }
+        self.entities.retain(|entity| !entity.range.is_empty());
+        self.move_to(if first { at - 3 } else { at - 2 });
+    }
+
+    /// Makes an empty line above a quote or a block of code that the text
+    /// begins with, or below one that it ends with, and goes there.
+    pub fn step_out(&mut self, up: bool) {
+        let at = if up { 0 } else { self.content.len() };
+        let mut entities = self.entities.clone();
+        self.edit(at..at, &"\n".to_string().into(), Step::Alone);
+        for entity in entities.iter_mut().filter(|_| up) {
+            entity.range = entity.range.start + 1..entity.range.end + 1;
+        }
+        self.entities = entities;
+        if up {
+            self.move_to(0);
+        }
     }
 
     pub fn erase(&mut self, part: Range<usize>) -> bool {
@@ -238,7 +297,7 @@ impl Body {
         }
         let what = self.content[part.clone()].to_string();
         self.edit(part.clone(), &with.to_string().into(), Step::Alone);
-        self.replaced = Some((part.start..part.start + with.len(), what));
+        self.replaced.push((part.start..part.start + with.len(), what));
     }
 
     /// Puts text that is still being composed in place of a part. It stays
@@ -272,8 +331,9 @@ impl Body {
             return Did::Changed;
         }
         // What was put in place of the typed signs gives them back.
-        if !word && let Some((range, what)) = self.replaced.take_if(|(range, _)| range.end == cursor)
-        {
+        let given = self.replaced.iter().position(|(range, _)| range.end == cursor && !word);
+        if let Some(at) = given {
+            let (range, what) = self.replaced.remove(at);
             self.edit(range, &what.into(), Step::Alone);
             return Did::Changed;
         }
@@ -389,6 +449,40 @@ mod tests {
         assert!(!body.undo());
         assert!(body.redo() && body.redo() && body.redo() && !body.redo());
         assert_eq!((body.content.as_str(), body.selected.clone()), ("привет мир снова", 30..30));
+    }
+
+    #[test]
+    fn a_quote_goes_on_until_the_third_empty_line() {
+        let quote = |range| Entity { range, kind: Kind::Quote(false) };
+        let mut body = rich();
+        body.set(Written { text: "one".into(), entities: vec![quote(0..3)] }, 3);
+        key(&mut body, "s");
+        body.newline();
+        key(&mut body, "two");
+        assert_eq!((body.content.as_str(), body.entities.clone()), ("ones\ntwo", vec![quote(0..8)]));
+        for _ in 0..3 {
+            body.newline();
+        }
+        assert_eq!((body.content.as_str(), body.cursor()), ("ones\ntwo\n", 9));
+        assert_eq!(body.entities, [quote(0..8)]);
+        key(&mut body, "out");
+        assert_eq!(body.entities, [quote(0..8)]);
+        // At its beginning too, and what is written there belongs to it
+        body.move_to(0);
+        key(&mut body, "a");
+        assert_eq!(body.entities, [quote(0..9)]);
+        body.move_to(0);
+        for _ in 0..3 {
+            body.newline();
+        }
+        assert_eq!((body.content.as_str(), body.cursor()), ("\naones\ntwo\nout", 0));
+        assert_eq!(body.entities, [quote(1..10)]);
+        // The arrows lead out of it at both ends of the text.
+        body.set(Written { text: "one".into(), entities: vec![quote(0..3)] }, 3);
+        body.step_out(false);
+        body.step_out(true);
+        assert_eq!((body.content.as_str(), body.cursor()), ("\none\n", 0));
+        assert_eq!(body.entities, [quote(1..4)]);
     }
 
     #[test]

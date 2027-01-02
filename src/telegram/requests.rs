@@ -266,6 +266,10 @@ impl Rustgram {
     pub fn open_linked(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_menu = None;
         if let Some(linked) = self.linked_to(chat) {
+            // With Ctrl in a window of its own: AddViewChannel
+            if window.modifiers().control && self.chat(linked).is_some() {
+                return self.room_ask_chat(linked, window, cx);
+            }
             self.section_forward();
             self.open_far(linked, window, cx);
         }

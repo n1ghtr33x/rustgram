@@ -178,7 +178,12 @@ fn sections(shortcuts: &Shortcuts) -> Vec<Section> {
         },
         Section {
             title: t("lng_keys_legend_section_iv"),
-            rows: vec![row(keys(&["Esc"]), t("lng_keys_legend_iv_close"))],
+            rows: vec![
+                row(keys(&["Ctrl", "+/\u{2212}"]), t("lng_keys_legend_iv_zoom")),
+                row(keys(&["Ctrl", "0"]), t("lng_keys_legend_iv_zoom_reset")),
+                row(keys(&["Ctrl", "F"]), t("lng_keys_legend_iv_search")),
+                row(keys(&["Esc"]), t("lng_keys_legend_iv_close")),
+            ],
             stick: false,
         },
     ];

@@ -335,7 +335,7 @@ impl Rustgram {
     }
 
     /// The picture of an album under the pointer: PointState::GroupPart
-    fn part_at(&self, at: Point<Pixels>) -> Option<i64> {
+    pub fn part_at(&self, at: Point<Pixels>) -> Option<i64> {
         self.bar.shown.parts.borrow().iter().find(|(_, place)| place.contains(&at)).map(|(id, _)| *id)
     }
 

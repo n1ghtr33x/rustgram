@@ -306,6 +306,12 @@ pub fn unwrapped(
     // Next to an incoming sticker, but over an outgoing one.
     let right = sent.is_some() && !row.wide;
     let plate = plate.right(px(if right { 0. } else { -time_width - pin_width(message) }));
+    // As under a photo: the time chooses the message and pulls it out of the chat.
+    let (view, id) = (row.view.clone(), message.id);
+    let plate = plate.id(("stamp-plate", message.id as u64)).on_click(move |_, _, cx| {
+        let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
+    });
+    let plate = crate::chats::carry::pulls(plate, std::rc::Rc::new([message.id].into()), row);
     let body = body.child(plate);
     let side = message.reply.as_ref().map(|reply| {
         let width = quote_width(reply, window).min(room - body_width - 6.).max(80.);

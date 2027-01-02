@@ -640,9 +640,10 @@ impl Rustgram {
         if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
             self.making_closed(page, window, cx);
         }
-        // Nobody was chosen, so nobody gets what was to be passed on.
+        // Nobody was chosen, so nobody gets what was to be passed on or answered.
         if let Some(Dialog::Talks { chat }) = &closed {
             self.passing.waiting.remove(&(*chat, 0));
+            self.passing.away.remove(&(*chat, 0));
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
             keep.back(cx);
@@ -1109,7 +1110,8 @@ impl Rustgram {
                     },
                 );
                 let action = if to.is_empty() { "" } else { t("lng_context_forward_msg") };
-                (t("lng_forward_choose"), body, action, "lightButtonFg")
+                let title = if self.passing.answers { t("lng_reply_in_another_chat") } else { t("lng_forward_choose") };
+                (title, body, action, "lightButtonFg")
             }
             Dialog::Topic { chat, find } => {
                 let chat = *chat;
@@ -1549,6 +1551,9 @@ impl Rustgram {
         let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));
         let shade = div()
             .track_focus(&self.dialog_focus)
+            // A press leaves the keys in the field: the right button, whose
+            // menu gives them back to where they were.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Paying takes a click on the button. A button that the
                 // keys have come to is pressed by Enter itself.

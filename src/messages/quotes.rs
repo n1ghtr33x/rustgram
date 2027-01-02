@@ -8,10 +8,44 @@ use crate::{
 };
 use gpui::{Context, Window};
 use std::ops::Range;
-use tdlib_rs::types;
+use tdlib_rs::{enums::InputMessageReplyTo, types};
 
 /// message_reply_quote_length_max
 const LONGEST: usize = 1024;
+
+/// What a message that is sent answers: one of its own chat, or one of another
+#[derive(Clone)]
+pub enum Replied {
+    /// With the part of it that was chosen
+    Here(i64, Option<Quoted>),
+    /// With the chat that it is in
+    Away(Box<(i64, Message)>),
+}
+
+impl Replied {
+    pub fn write(&self) -> InputMessageReplyTo {
+        match self {
+            Self::Here(id, quoted) => InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
+                message_id: *id,
+                quote: quoted.as_ref().map(Quoted::write),
+                checklist_task_id: 0,
+            }),
+            Self::Away(away) => InputMessageReplyTo::ExternalMessage(types::InputMessageReplyToExternalMessage {
+                chat_id: away.0,
+                message_id: away.1.id,
+                quote: None,
+                checklist_task_id: 0,
+            }),
+        }
+    }
+
+    pub fn here(&self) -> Option<i64> {
+        match self {
+            Self::Here(id, _) => Some(*id),
+            Self::Away(_) => None,
+        }
+    }
+}
 
 /// The part of a message that is answered
 #[derive(Clone, Debug, PartialEq)]
@@ -76,23 +110,28 @@ impl Rustgram {
         self.quoted.take_if(|quoted| quoted.message == message)
     }
 
-    pub fn take_quote(&mut self, message: i64) -> Option<types::InputTextQuote> {
-        self.take_quoted(message).as_ref().map(Quoted::write)
-    }
-
     /// An answer that was refused is still an answer to that message, unless
     /// the user has begun something else.
-    pub fn answer_back(&mut self, chat: i64, root: i64, answered: Option<i64>, quoted: Option<Quoted>, cx: &Context<Self>) {
+    pub fn answer_back(&mut self, chat: i64, root: i64, replied: Option<Replied>, cx: &Context<Self>) {
+        let Some(replied) = replied else { return };
+        let answered = replied.here();
         let place = self.thread.as_ref().map_or(0, |thread| thread.root);
         let open = self.selected == Some(chat) && place == root;
         let text = self.composer.read(cx).text();
         let begun = !text.trim().is_empty() && !self.is_restored(text);
         let other = begun || self.reply_to.as_ref().is_some_and(|message| Some(message.id) != answered);
-        if !open || other || self.editing.is_some() {
-            return;
+        let free = match open {
+            true => !other && self.editing.is_none(),
+            false => self.draft_of(chat, root).is_none_or(|draft| draft.reply == 0),
+        };
+        match replied {
+            Replied::Away(away) if free => drop(self.passing.away.entry((chat, root)).or_insert(*away)),
+            Replied::Here(id, quoted) if free && open => {
+                self.reply_to = self.message_mut(chat, id).cloned();
+                self.quoted = quoted;
+            }
+            _ => {}
         }
-        self.reply_to = answered.and_then(|id| self.message_mut(chat, id).cloned());
-        self.quoted = quoted;
     }
 
     /// What an answer to a message shows of it in the made-up chats
@@ -124,6 +163,16 @@ impl Rustgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_of_another_chat_is_answered_there() {
+        let message = Message { id: 7, ..Message::default() };
+        let away = Replied::Away(Box::new((5, message)));
+        let InputMessageReplyTo::ExternalMessage(written) = away.write() else { panic!() };
+        assert_eq!((written.chat_id, written.message_id, away.here()), (5, 7, None));
+        let InputMessageReplyTo::Message(written) = Replied::Here(7, None).write() else { panic!() };
+        assert_eq!((written.message_id, written.quote.is_none()), (7, true));
+    }
 
     #[test]
     fn a_part_keeps_its_place_and_look() {

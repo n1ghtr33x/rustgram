@@ -209,9 +209,17 @@ impl Rustgram {
                 .child(line(63.).child(
                     div().flex_1().min_w_0().truncate().text_color(c("windowSubTextFg")).child(emoji::text(&words)),
                 ))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if event.modifiers().control {
+                        return this.room_ask_chat(id, window, cx);
+                    }
                     this.section_forward();
                     this.open_far(id, window, cx)
+                }))
+                .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if event.is_middle_click() {
+                        this.room_ask_chat(id, window, cx);
+                    }
                 })),
         )
     }

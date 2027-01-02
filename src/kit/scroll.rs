@@ -6,16 +6,20 @@ use crate::kit::{
     theme::c,
 };
 use gpui::{
-    AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, HitboxBehavior,
+    AnyElement, App, Bounds, Canvas, CursorStyle, Div, Element, ElementId, GlobalElementId, HitboxBehavior,
     InspectorElementId, IntoElement, LayoutId, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, ScrollHandle, Stateful, Task, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, ScrollHandle, Stateful, Task, Window, WindowId,
     canvas, fill, point, prelude::*, px, size,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
+
+#[path = "scroll_auto.rs"]
+mod auto;
+pub use auto::stop_auto;
 
 /// ScrollArea.hiding: how long a bar stays when nothing moves any more
 const HIDING: Duration = Duration::from_millis(1000);
@@ -87,6 +91,36 @@ impl Source {
             Self::List(list) => list.set_offset_from_scrollbar(point(px(0.), px(-top))),
         }
     }
+
+    /// Returns whether the list could go there at all.
+    fn scroll_by(&self, by: f32) -> bool {
+        match self {
+            Self::Div(_) => {
+                let (top, most) = self.place();
+                let to = (top + by).clamp(0., most.max(0.));
+                self.scroll_to(to);
+                to != top
+            }
+            Self::List(list) => {
+                let before = list.logical_scroll_top();
+                scroll_list(list, px(by));
+                list.logical_scroll_top() != before
+            }
+        }
+    }
+}
+
+/// Scrolls a list by so much. One that stands at its end is counted by
+/// `ListState::scroll_by` from below its last row, so that a little way up
+/// would lead nowhere.
+pub fn scroll_list(list: &ListState, by: Pixels) {
+    if by < px(0.) && list.logical_scroll_top().item_ix >= list.item_count() {
+        let top = list.scroll_px_offset_for_scrollbar().y;
+        list.set_offset_from_scrollbar(point(px(0.), top - by));
+    } else {
+        // It finds out the heights of the rows that it comes to.
+        list.scroll_by(by);
+    }
 }
 
 /// The scroll bar of a list. It is the last child of what scrolls, or lies
@@ -99,6 +133,8 @@ pub struct Bar {
     /// How far to the right of its list it stands
     outside: f32,
     moved: Option<Moved>,
+    /// Whether the middle button makes the list go by itself
+    auto: bool,
 }
 
 /// What is done after a bar has moved its list
@@ -106,12 +142,12 @@ type Moved = Rc<dyn Fn(&(), &mut Window, &mut App)>;
 
 /// The bar of a `div` that scrolls.
 pub fn bar(scroll: &ScrollHandle) -> Bar {
-    Bar { source: Source::Div(scroll.clone()), look: USUAL, edges: false, outside: 0., moved: None }
+    Bar { source: Source::Div(scroll.clone()), look: USUAL, edges: false, outside: 0., moved: None, auto: false }
 }
 
 /// The bar of a `list`.
 pub fn list_bar(list: &ListState) -> Bar {
-    Bar { source: Source::List(list.clone()), look: USUAL, edges: false, outside: 0., moved: None }
+    Bar { source: Source::List(list.clone()), look: USUAL, edges: false, outside: 0., moved: None, auto: false }
 }
 
 impl Bar {
@@ -153,6 +189,12 @@ impl Bar {
         self
     }
 
+    /// The middle button scrolls the list: MiddleClickAutoscroll.
+    pub fn auto(mut self) -> Self {
+        self.auto = true;
+        self
+    }
+
     /// What to do after the bar has moved the list: a list tells its own
     /// handler of the wheel only.
     pub fn moved(mut self, moved: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
@@ -180,6 +222,8 @@ struct State {
     below: Run,
     /// The bar is being dragged: how far below its top it is held
     held: Option<f32>,
+    /// The list goes by itself
+    going: Option<auto::Going>,
 }
 
 /// Whether a bar has a reason to be seen
@@ -216,7 +260,7 @@ fn entered(was: &mut bool, inside: bool) -> bool {
 
 impl RenderOnce for Bar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Bar { source, look, edges, outside, moved } = self;
+        let Bar { source, look, edges, outside, moved, auto } = self;
         // The part of the window in which the list scrolls, with what lies
         // to its right
         let view = {
@@ -280,12 +324,49 @@ impl RenderOnce for Bar {
                                 above: off,
                                 below: off,
                                 held: None,
+                                going: None,
                             }))
                         });
                         (state.clone(), state)
                     })
                 });
                 // Where the bar goes when the pointer at `y` holds it
+                if auto {
+                    window.on_mouse_event({
+                        let (state, list) = (state.clone(), list.clone());
+                        move |event: &MouseDownEvent, phase, window, cx| {
+                            if !phase.capture() {
+                                return;
+                            }
+                            // Any press ends it, and does nothing else.
+                            let ends = state.borrow_mut().going.take().is_some();
+                            if !ends {
+                                if event.button != MouseButton::Middle || !list.is_hovered(window) {
+                                    return;
+                                }
+                                state.borrow_mut().going = Some(auto::Going::new(event.position, window));
+                                auto::note(Rc::downgrade(&state));
+                            }
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                    });
+                    let state = state.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if !phase.capture() || event.button != MouseButton::Middle {
+                            return;
+                        }
+                        let mut state = state.borrow_mut();
+                        let (own, ends) = state.going.as_mut().map(auto::Going::release).unwrap_or_default();
+                        if ends {
+                            state.going = None;
+                            window.refresh();
+                        }
+                        if own {
+                            cx.stop_propagation();
+                        }
+                    });
+                }
                 let pull = {
                     let (source, moved) = (source.clone(), moved.clone());
                     move |y: Pixels, held: f32, window: &mut Window, cx: &mut App| {
@@ -328,7 +409,7 @@ impl RenderOnce for Bar {
                     }
                 };
                 window.on_mouse_event({
-                    let (state, hitbox, release) = (state.clone(), hitbox.clone(), release.clone());
+                    let (state, hitbox, release, list) = (state.clone(), hitbox.clone(), release.clone(), list.clone());
                     move |event: &MouseMoveEvent, phase, window, cx| {
                         if !phase.capture() {
                             return;
@@ -346,7 +427,8 @@ impl RenderOnce for Bar {
                         if came {
                             state.borrow_mut().sight.awake = Some(Instant::now());
                         }
-                        if came || before != (over, over && bar.contains(&event.position)) {
+                        let going = state.borrow().going.is_some();
+                        if going || came || before != (over, over && bar.contains(&event.position)) {
                             window.refresh();
                         }
                     }
@@ -356,6 +438,7 @@ impl RenderOnce for Bar {
                         release(window);
                     }
                 });
+                let told = moved;
                 let mut state = state.borrow_mut();
                 let state = &mut *state;
                 let over = hitbox.is_hovered(window);
@@ -376,6 +459,28 @@ impl RenderOnce for Bar {
                 window.paint_quad(fill(track, anim::mix(bg, bg_over, lit).opacity(shown)).corner_radii(round));
                 window.paint_quad(fill(bar, anim::mix(bar_bg, bar_over, lit_bar).opacity(shown)).corner_radii(round));
                 let mut moving = a || b || c3;
+                if let Some(to) = stop_reached(source.view(), (top, most), window) {
+                    source.scroll_to(to);
+                    moving = true;
+                }
+                if let Some(by) = key_scrolled(source.view(), window) {
+                    source.scroll_by(by);
+                    moving = true;
+                }
+                state.going.take_if(|going| going.is_over(window));
+                if let Some(going) = &mut state.going {
+                    let mouse = window.mouse_position().y;
+                    let by = going.step(mouse, now);
+                    if by != 0. {
+                        going.moves = source.scroll_by(by);
+                        if let Some(told) = told {
+                            window.defer(cx, move |window, cx| told(&(), window, cx));
+                        }
+                    }
+                    going.draw(mouse, window);
+                    window.set_cursor_style(CursorStyle::ResizeUpDown, &list);
+                    moving |= going.moves;
+                }
                 if edges {
                     let (above, d) = state.above.step(f32::from(top > 0.5), anim::FADE_WRAP_DURATION, now);
                     let (below, e) = state.below.step(f32::from(top < most - 0.5), anim::FADE_WRAP_DURATION, now);
@@ -414,6 +519,161 @@ fn bar_of(room: f32, seen: f32, most: f32, least: f32) -> (f32, f32) {
 /// track and holds the bar `held` below the top of the bar.
 fn pulled(at: f32, held: f32, free: f32, most: f32) -> f32 {
     most * (at - held).clamp(0., free) / free
+}
+
+/// The stop of the keys that has to be seen: the window, since when, and once
+/// it has been drawn where it is and which part of the window it is seen in
+type Stop = (WindowId, Instant, Option<[Bounds<Pixels>; 2]>);
+/// A key that scrolls what lies at a place: the window, since when, the place,
+/// and by how many pages and pixels
+type Pressed = (WindowId, Instant, Point<Pixels>, [f32; 2]);
+
+thread_local! {
+    /// A key goes to one stop at a time.
+    static STOP: Cell<Option<Stop>> = const { Cell::new(None) };
+    /// The bar that is drawn at the place takes it.
+    static KEY: Cell<Option<Pressed>> = const { Cell::new(None) };
+}
+
+/// Whether a bar still takes them. Where nothing scrolls no bar does, and a
+/// list that comes later must not.
+fn fresh(since: Instant) -> bool {
+    since.elapsed() < Duration::from_millis(250)
+}
+
+/// The keys have gone to another stop: what it lies in scrolls to it.
+pub fn show_stop(window: &Window) {
+    STOP.set(Some((window.window_handle().window_id(), Instant::now(), None)));
+}
+
+thread_local! {
+    /// The stops of the last frame of a window in their order, and which of
+    /// them has the keys
+    static STOPS: RefCell<Vec<(WindowId, Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new frame begins, and has no stops yet.
+pub fn begin_stops(window: &Window) {
+    let id = window.window_handle().window_id();
+    STOPS.with_borrow_mut(|stops| stops.retain(|(other, ..)| *other != id));
+}
+
+/// How many stops an arrow goes on from the one that has the keys. Nothing
+/// when none of them has.
+pub fn stop_step(key: &str, window: &Window) -> Option<i32> {
+    let id = window.window_handle().window_id();
+    let stops = STOPS.with_borrow(|stops| {
+        stops.iter().filter(|(other, ..)| *other == id).map(|(_, place, now)| (*place, *now)).collect::<Vec<_>>()
+    });
+    stepped(&stops, key)
+}
+
+/// The same by where the stops are: the arrows to the sides stay in a line,
+/// the others go to the beginning of another one. KeyNavigation::handle
+fn stepped(stops: &[(Bounds<Pixels>, bool)], key: &str) -> Option<i32> {
+    let (count, at) = (stops.len(), stops.iter().position(|(_, now)| *now)?);
+    let same = |a: usize, b: usize| {
+        let (a, b) = (stops[a].0, stops[b].0);
+        (a.center().y - b.center().y).abs() * 2. < a.size.height.min(b.size.height)
+    };
+    let by = |to: usize| to as i32 - at as i32;
+    Some(match key {
+        "left" => by(at.checked_sub(1).filter(|to| same(at, *to)).unwrap_or(at)),
+        "right" => by(Some(at + 1).filter(|to| *to < count && same(at, *to)).unwrap_or(at)),
+        // Past the last line comes the first one, and the other way round.
+        "down" => by((at..count).find(|to| !same(at, *to)).unwrap_or(count)),
+        "up" => {
+            let above = (0..at).rev().find(|to| !same(at, *to));
+            let end = above.unwrap_or(count - 1);
+            let begin = (0..end).rev().take_while(|to| same(end, *to)).last().unwrap_or(end);
+            by(begin) - if above.is_none() { count as i32 } else { 0 }
+        }
+        _ => return None,
+    })
+}
+
+/// Lies in a stop of the keys and tells where that is. GPUI does not say which
+/// element has the focus, but the style of the focus reaches what is in it: a
+/// colour behind the words that nobody can see.
+pub fn stop_mark() -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        |bounds, _, window, _| {
+            let marked = window.text_style().background_color == Some(gpui::transparent_black());
+            let id = window.window_handle().window_id();
+            STOPS.with_borrow_mut(|stops| stops.push((id, bounds, marked)));
+            if marked && let Some((asked, since, None)) = STOP.get() && asked == id {
+                STOP.set(Some((id, since, Some([bounds, window.content_mask().bounds]))));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// How far a key scrolls: ScrollArea::keyPressEvent. Pages, and then pixels.
+fn key_way(key: &str) -> Option<[f32; 2]> {
+    Some(match key {
+        "up" => [0., -20.],
+        "down" => [0., 20.],
+        "pageup" => [-1., 0.],
+        "pagedown" => [1., 0.],
+        _ => return None,
+    })
+}
+
+/// A key for the list with this handle. Returns whether it scrolls.
+pub fn scroll_this(key: &str, list: &ScrollHandle, window: &mut Window) -> bool {
+    let Some([pages, by]) = key_way(key) else { return false };
+    let list = Source::Div(list.clone());
+    list.scroll_by(pages * list.view().size.height.as_f32() + by);
+    window.refresh();
+    true
+}
+
+/// The same for what lies at a place of the window. It is the first list drawn
+/// there, so nothing may lie under it.
+pub fn scroll_key(key: &str, at: Point<Pixels>, window: &mut Window) -> bool {
+    let Some(by) = key_way(key) else { return false };
+    KEY.set(Some((window.window_handle().window_id(), Instant::now(), at, by)));
+    window.refresh();
+    true
+}
+
+/// How far the key moves the list with this view
+fn key_scrolled(view: Bounds<Pixels>, window: &Window) -> Option<f32> {
+    let (id, since, at, [pages, by]) = KEY.get()?;
+    if id != window.window_handle().window_id() || !fresh(since) || !view.contains(&at) {
+        return None;
+    }
+    KEY.set(None);
+    Some(pages * view.size.height.as_f32() + by)
+}
+
+/// Where to scroll from `top` so that a stop that goes `from` .. `to` is in
+/// the view: ScrollArea::scrollToY with two edges
+fn reached((from, to): (f32, f32), (above, below): (f32, f32), top: f32, most: f32) -> f32 {
+    let over = from - above;
+    let by = if over < 0. { over } else { (to - below).clamp(0., over) };
+    (top + by).clamp(0., most.max(0.))
+}
+
+/// The same for the stop that the keys have come to, by the bar of what it
+/// lies in: the stop is seen nowhere else.
+fn stop_reached(view: Bounds<Pixels>, (top, most): (f32, f32), window: &Window) -> Option<f32> {
+    let (id, since, Some([stop, seen])) = STOP.get()? else { return None };
+    let within = view.dilate(px(1.));
+    if id != window.window_handle().window_id()
+        || !fresh(since)
+        || !within.contains(&seen.origin)
+        || !within.contains(&seen.bottom_right())
+    {
+        return None;
+    }
+    STOP.set(None);
+    let edges = |bounds: Bounds<Pixels>| (bounds.top().as_f32(), bounds.bottom().as_f32());
+    let to = reached(edges(stop), edges(view), top, most);
+    (to != top).then_some(to)
 }
 
 /// A `div` that scrolls and keeps no handle of its own gets one here, and its
@@ -484,6 +744,36 @@ impl Element for Scrolled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_of_the_keys_comes_into_view() {
+        let view = (100., 300.);
+        assert_eq!(reached((150., 190.), view, 40., 500.), 40.);
+        assert_eq!(reached((80., 120.), view, 40., 500.), 20.);
+        assert_eq!(reached((280., 320.), view, 40., 500.), 60.);
+        // What is higher than the view shows its beginning.
+        assert_eq!(reached((150., 900.), view, 40., 500.), 90.);
+        assert_eq!(reached((290., 330.), view, 40., 45.), 45.);
+    }
+
+    #[test]
+    fn the_arrows_know_which_stops_stand_in_a_line() {
+        let place = |x: f32, y: f32| Bounds::new(point(px(x), px(y)), size(px(40.), px(30.)));
+        // One, three beside one another (the last a little lower), two
+        let places = [place(0., 0.), place(0., 40.), place(50., 40.), place(100., 44.), place(0., 80.), place(50., 80.)];
+        let step = |at: usize, key: &str| {
+            let stops: Vec<_> = places.iter().enumerate().map(|(i, place)| (*place, i == at)).collect();
+            stepped(&stops, key)
+        };
+        assert_eq!([step(0, "left"), step(0, "right")], [Some(0); 2]);
+        assert_eq!([step(1, "right"), step(2, "right"), step(3, "right")], [Some(1), Some(1), Some(0)]);
+        assert_eq!([step(1, "left"), step(3, "left")], [Some(0), Some(-1)]);
+        assert_eq!([step(0, "down"), step(2, "down"), step(3, "down")], [Some(1), Some(2), Some(1)]);
+        assert_eq!([step(5, "up"), step(3, "up"), step(1, "up")], [Some(-4), Some(-3), Some(-1)]);
+        // Round and round: from the last line to the first stop, and back
+        assert_eq!([step(4, "down"), step(0, "up")], [Some(2), Some(-2)]);
+        assert_eq!([step(9, "down"), step(1, "home")], [None; 2]);
+    }
 
     #[test]
     fn the_bar_shows_how_much_is_seen() {

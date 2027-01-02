@@ -27,6 +27,10 @@ struct Talk {
     last: Option<Message>,
 }
 
+/// What waits for the one who will be chosen: messages to pass on, and one of
+/// another chat to answer
+type Waits = (Option<Waiting>, Option<(i64, Message)>);
+
 #[derive(Default)]
 pub struct Letters {
     /// The chat for messages of every channel that has one
@@ -132,9 +136,8 @@ impl Rustgram {
         .detach();
     }
 
-    /// `passed` is what is passed on to the one who was chosen.
-    fn enter_talk(&mut self, chat: i64, id: i64, passed: Option<Waiting>, window: &mut Window, cx: &mut Context<Self>) {
-        let again = passed.clone();
+    fn enter_talk(&mut self, chat: i64, id: i64, waits: Waits, window: &mut Window, cx: &mut Context<Self>) {
+        let again = waits.clone();
         if self.record_first(window, cx, move |this, window, cx| this.enter_talk(chat, id, again.clone(), window, cx)) {
             return;
         }
@@ -157,9 +160,12 @@ impl Rustgram {
         };
         self.enter_thread(thread, window, cx);
         self.load_thread(0, cx);
-        if let Some(passed) = passed {
-            let put = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                this.passing.waiting.insert((chat, id), passed);
+        if waits.0.is_some() || waits.1.is_some() {
+            let put = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.passing.waiting.extend(waits.0.map(|passed| ((chat, id), passed)));
+                if let Some(away) = waits.1 {
+                    this.passing_answers((chat, id), away, window, cx);
+                }
                 cx.notify();
             };
             self.room_then(put, window, cx);
@@ -213,9 +219,10 @@ impl Rustgram {
                     )
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let passed = this.passing.waiting.remove(&(chat, 0));
+                    let passing = &mut this.passing;
+                    let waits = (passing.waiting.remove(&(chat, 0)), passing.away.remove(&(chat, 0)));
                     this.close_boxes(window, cx);
-                    this.enter_talk(chat, id, passed, window, cx);
+                    this.enter_talk(chat, id, waits, window, cx);
                 }))
         };
         let rows = talks.iter().enumerate().map(row);
