@@ -761,7 +761,7 @@ impl Rustgram {
         let items = open.and_then(|reply| reply.items.as_ref()).map(Vec::as_slice).unwrap_or_default();
         // They are on their way.
         if items.is_empty() && open.is_some_and(|reply| reply.count > 0) {
-            return self.business_waiting(Area::Replies, cx);
+            return self.business_waiting(self.business_area().unwrap_or(Area::Replies), cx);
         }
         let rows = items.iter().map(|item| {
             let id = item.message.id;

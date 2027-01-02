@@ -304,11 +304,12 @@ impl Rustgram {
     }
 
     fn business_failed(&mut self, words: String, cx: &mut Context<Self>) {
-        // A page that is filled in already stays as it is.
-        match self.business.draft.is_some() {
-            true => self.notify_user(words, cx),
-            false => self.business.trouble = Some(words),
+        // A page that is filled in already stays as it is. One that still waits
+        // for something says this and offers to ask again.
+        if self.business.draft.is_some() {
+            self.notify_user(words.clone(), cx);
         }
+        self.business.trouble = Some(words);
         cx.notify();
     }
 

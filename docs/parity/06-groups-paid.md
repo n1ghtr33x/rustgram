@@ -276,7 +276,7 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Страница Telegram Business | settings/sections/settings_business.cpp:102, 627 | business/mod.rs:585, settings/window/main_page.rs:535 | есть | вместо монеты звезда страницы Premium | – | платное |
+| Страница Telegram Business | settings/sections/settings_business.cpp:102, 627 | business/mod.rs:586, settings/window/main_page.rs:535 | есть | вместо монеты звезда страницы Premium | – | платное |
 | Часы работы: настройка | settings/business/settings_working_hours.cpp:591 | business/hours.rs:363, business/hours.rs:443, business/hours.rs:418 | есть | сохраняет кнопка, а не уход со страницы; с Telegram не проверялось | – | платное |
 | Местоположение: настройка | settings/business/settings_location.cpp:100 | business/place.rs:60, business/place.rs:40 | частично | точка задаётся координатами или ссылкой на карту, выбора на карте нет; с Telegram не проверялось | M | платное |
 | Приветственное сообщение | settings/business/settings_greeting.cpp:112 | business/auto.rs:119, business/recipients.rs:171, business/recipients.rs:82 | есть | с Telegram не проверялось | – | платное |

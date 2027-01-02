@@ -81,7 +81,7 @@ impl Rustgram {
         self.business_links_told(links, cx);
         // `--demo=9500`: nobody has written to this company yet.
         let mut shop = Chat::new(SHOP, ChatKind::Private, "Цветы на углу");
-        (shop.loaded, shop.complete) = (true, true);
+        (shop.loaded, shop.complete, shop.start) = (true, true, 0);
         shop.status = "был(а) недавно".into();
         shop.place(model::ALL, 1, false);
         self.chats.push(shop);
