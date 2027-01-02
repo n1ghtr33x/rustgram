@@ -4,7 +4,7 @@
 //! api_peer_photo.cpp of Telegram Desktop.
 
 use crate::{
-    app::{lock, tray},
+    app::{native, tray},
     calls::{
         call_sound::Running,
         call_video::{Picture, show},
@@ -428,8 +428,11 @@ impl Rustgram {
             for step in 0.. {
                 let wanted = this.update_in(cx, |this, window, cx| {
                     let shown = matches!(this.dialog, Some(Dialog::FaceCamera)) && this.faces.shots == number;
-                    // Nobody looks at it from the tray or from behind the passcode, and a call needs it more.
-                    if shown && (lock::on() || !tray::is_visible(window) || this.in_call()) {
+                    // Nobody looks at it from another account, from behind the
+                    // passcode, from the tray or from the taskbar, and a call
+                    // needs it more, in whatever window it is.
+                    let calls = this.in_call() || this.room_others(cx).iter().any(|view| view.read(cx).in_call());
+                    if shown && (!this.is_in_front() || !tray::is_visible(window) || native::is_minimized(window) || calls) {
                         this.drop_boxes();
                         return false;
                     }

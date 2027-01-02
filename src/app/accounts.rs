@@ -674,8 +674,8 @@ impl Rustgram {
         self.filter_menu = None;
         self.sections.leave(window);
         self.forget_media_box();
-        // It listens to the microphone.
-        if matches!(self.dialog, Some(Dialog::Devices)) {
+        // They listen to the microphone and look through the camera.
+        if matches!(self.dialog, Some(Dialog::Devices | Dialog::FaceCamera)) {
             self.drop_boxes();
         }
         self.star_leave(cx);
