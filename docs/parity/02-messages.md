@@ -48,7 +48,7 @@
 | Таймкоды в тексте (0:45) перематывают видео или аудио | history/view/history_view_text_helper.cpp:23 | telegram/requests.rs:87, messages/interact.rs:121, media/playback.rs:72 | есть | – | – | редкое |
 | Кастомные (Premium) эмодзи в тексте | data/stickers/data_custom_emoji.cpp:458 | telegram/requests.rs:86, ui/pictures.rs:285, messages/rich.rs:805 | есть | – | – | платное |
 | Новые сущности: подстрочный, надстрочный, маркер, дата с меню «копировать дату / напомнить / в календарь» | api/api_text_entities.cpp:277, core/click_handler_types.cpp:934, :963 | — | невозможно | нет в TDLib 1.8.61: в TDLib нет таких сущностей текста: 22 вида TextEntityType (api.tl:5143-5206), этих среди них нет; эталон: messageEntityFormattedDate (api/api_text_entities.cpp:256-281) | – | редкое |
-| Выделение текста мышью, двойной клик — слово, тройной — всё, Ctrl+C | history/history_inner_widget.cpp:2257, :2772 | messages/rich.rs:668, messages/rich.rs:718, ui/frame.rs:322, messages/batch.rs:208 | частично | выделение текста не выходит за одно сообщение: протяжка в другое сообщение или за пузырь переходит в выбор сообщений, как в эталоне; нет выделения с клавиатуры (history/view/history_view_keyboard_text_selection.cpp:23); в буфер уходит только простой текст без оформления | M | повседневное |
+| Выделение текста мышью, двойной клик — слово, тройной — абзац, Ctrl+C | history/history_inner_widget.cpp:2257, :2772 | messages/rich.rs:121; messages/rich.rs:198; app/keys.rs:1486; messages/batch.rs | частично | выделение текста не выходит за одно сообщение: протяжка в другое сообщение или за пузырь переходит в выбор сообщений, как в эталоне; в буфер уходит только простой текст без оформления | M | повседневное |
 | Текст с картинок при копировании выбранного (распознавание текста на фото) | history/view/history_view_copy_selection.cpp:95 | — | нет | распознавания текста на изображениях нет | L | редкое |
 | Крупные эмодзи (1–3 штуки) без пузыря | history/view/media/history_view_large_emoji.cpp:56 | ui/pictures.rs:315, ui/bubble.rs:203 | есть | – | – | вид |
 | Одиночный анимированный эмодзи и эффект по нажатию на него у обоих собеседников | history/view/media/history_view_sticker.cpp:148, history/view/history_view_emoji_interactions.cpp:59 | ui/pictures.rs:301, messages/taps.rs:130, messages/taps.rs:228 | есть | – | – | вид |
@@ -194,8 +194,8 @@
 | Ctrl+↑ и Ctrl+↓ выбирают сообщение для ответа | history/history_widget.cpp:9965 | app/keys.rs:75 | есть | – | – | вид |
 | Цитата части сообщения в ответе | history/view/controls/history_view_draft_options.cpp:1464 | messages/quotes.rs:26, messages/quotes.rs:59 | есть | – | – | повседневное |
 | Окно настроек ответа: обновить цитату, показать в чате, «не отвечать» | history/view/controls/history_view_draft_options.cpp:1780, :1150, :1162 | — | нет | клик по панели ответа ничего не открывает | M | редкое |
-| Ответить в другом чате | history/view/controls/history_view_draft_options.cpp:1139 | — | нет | `inputMessageReplyToExternalMessage` не используется | M | редкое |
-| Свайп по сообщению для ответа (тачпад, сенсорный экран) | history/history_inner_widget.cpp:566 | — | нет | – | M | редкое |
+| Ответить в другом чате | history/view/controls/history_view_draft_options.cpp:1139 | messages/passing.rs:167; messages/quotes.rs:18 | частично | открывается по Ctrl+«Ответить» и свайпом там, где писать нельзя; отвечает любое сообщение, но без выбранной цитаты; окна настроек ответа нет | M | редкое |
+| Свайп по сообщению для ответа (тачпад, сенсорный экран) | history/history_inner_widget.cpp:566 | chats/swipe.rs:424, chats/swipe.rs:435 | есть | на настоящем тачпаде не проверено | – | редкое |
 | Ответ рисунком поверх фото | history/view/history_view_draw_to_reply.cpp:22 | — | нет | нужен редактор изображений | L | редкое |
 
 ## Правка
@@ -337,7 +337,7 @@
 | Переход к дню через календарь | window/window_session_controller.cpp:3152 | messages/dates.rs:72, messages/dates.rs:277 | есть | – | – | редкое |
 | Подгрузка истории вверх и вниз, прыжок к сообщению по ссылке или ответу | history/history_widget.cpp:3476 | messages/history.rs:387, messages/history.rs:528, messages/history.rs:637, messages/history.rs:779 | есть | – | – | повседневное |
 | Прокрутка ленты клавишами: PageUp, PageDown, стрелки | history/history_widget.cpp:9930 | app/keys.rs:1249 | есть | – | – | вид |
-| «Потянуть» к следующему непрочитанному каналу, автопрокрутка средней кнопкой | history/history_view_pull_to_next_channel.cpp:238, history/history_inner_widget.cpp:160 | — | нет | – | M | редкое |
+| «Потянуть» к следующему непрочитанному каналу, автопрокрутка средней кнопкой | history/history_view_pull_to_next_channel.cpp:238, history/history_inner_widget.cpp:160 | kit/scroll_auto.rs:43 | частично | автопрокрутка есть; «потянуть» к следующему непрочитанному каналу нет | M | редкое |
 
 ## Жалобы
 

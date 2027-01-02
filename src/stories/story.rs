@@ -680,10 +680,11 @@ impl Rustgram {
         }
     }
 
-    /// A click on the story: on its left third it leads back.
-    pub fn story_tap(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.story_tapped() {
-            self.leaf_story(if back { -1 } else { 1 }, window, cx);
+    /// A click on the story. It only stands still under one, and two of them
+    /// fill the screen with it: OverlayWidget::handleDoubleClick.
+    pub fn story_tap(&self, event: &ClickEvent, window: &Window) {
+        if event.click_count() == 2 && self.story_tapped() {
+            crate::app::hidden::toggle_fullscreen(window);
         }
     }
 
@@ -941,7 +942,6 @@ impl Rustgram {
         };
         // storiesHeaderMargin and the photo of the header
         let head = if outside { 0. } else { 59. };
-        let zone = |id: &'static str| div().id(id).absolute().top(px(head)).bottom(px(0.));
         let writing = self.story_writing(window, cx);
         let [shades, words] = self.story_words(watching, (w, h, head), writing, window, cx);
         let page = div()
@@ -975,16 +975,12 @@ impl Rustgram {
                 )
             }))
             .child(
-                zone("story-back")
-                    .left_0()
-                    .w(px(w / 3.))
-                    .on_click(cx.listener(|this, _, window, cx| this.story_tap(true, window, cx))),
-            )
-            .child(
-                zone("story-on")
-                    .right_0()
-                    .w(px(w * 2. / 3.))
-                    .on_click(cx.listener(|this, _, window, cx| this.story_tap(false, window, cx))),
+                div()
+                    .id("story-face")
+                    .absolute()
+                    .inset_0()
+                    .top(px(head))
+                    .on_click(cx.listener(|this, event, window, _| this.story_tap(event, window))),
             )
             .children(self.story_areas(place, scale, cx))
             .child(words);

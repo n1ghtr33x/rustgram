@@ -93,6 +93,7 @@ impl Rustgram {
     /// for it. `found` is that message when it is not in the chat.
     pub fn answer_bot(&mut self, found: Option<Message>, cx: &mut Context<Self>) {
         let busy = self.reply_to.is_some() || self.editing.is_some() || self.drafts.reply != 0;
+        let busy = busy || self.passing_away().is_some();
         let Some(chat) = self.selected.and_then(|id| self.chat(id)).filter(|_| !busy && self.can_write()) else {
             return;
         };

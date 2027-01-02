@@ -144,6 +144,7 @@ impl Rustgram {
             false => this.passing_choose(id, window, cx),
         });
         div()
+            .children(self.chips(cx))
             .children(self.passing_folders(cx).filter(|_| !looking))
             .child(list)
             .child(self.passing_below(marked, 2., cx))
@@ -237,7 +238,9 @@ impl Rustgram {
                         .child(nothing),
                 )
             });
-        div().child(list)
+        // The box that forwards has its folders between the two.
+        let folders = matches!(self.dialog, Some(Dialog::Forward { .. }));
+        div().children(if folders { None } else { self.chips(cx) }).child(list)
     }
 
     /// Passes the messages on to several chats, each with a comment before

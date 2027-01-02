@@ -8,7 +8,8 @@ use crate::{
     kit::boxes::Dialog,
     kit::input,
     kit::lang::{t, tf},
-    messages::later::How,
+    media::attach::Attachment,
+    messages::{later::How, passing::Waiting, quotes::Quoted},
     telegram::model::{self, ARCHIVE, Message},
     telegram::written::Written,
     ui::{Rustgram, TITLE, TOP_BAR},
@@ -20,7 +21,7 @@ use gpui::{
 use std::{
     collections::HashMap,
     fs,
-    mem::swap,
+    mem::{swap, take},
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
@@ -82,6 +83,8 @@ pub enum Command {
     /// Answers the message above, or else the one below.
     Reply(bool),
     Attach,
+    /// The photo of the message that is being edited goes to the editor.
+    EditPhoto,
     /// The next older message that was found in the chat, or a newer one
     Found(bool),
     /// The key that leads back
@@ -89,6 +92,11 @@ pub enum Command {
     /// A key of the viewer of photos and videos. Without the viewer it is
     /// the key of whatever else has it.
     Viewer(View),
+    /// An article as large as it was. The viewer reads this key itself.
+    ZoomReset,
+    /// What is selected in a message is made longer or shorter, with `true` by
+    /// a word. While nothing is, the key is one of the text field.
+    Extend(&'static str, bool),
     /// A key without modifiers that a text field would take. The window is
     /// asked first and gives it to the field if it has no use for it.
     Plain(&'static str),
@@ -160,9 +168,12 @@ impl Command {
             Self::Switch(_)
             | Self::Reply(_)
             | Self::Attach
+            | Self::EditPhoto
             | Self::Found(_)
             | Self::Back
             | Self::Viewer(_)
+            | Self::ZoomReset
+            | Self::Extend(..)
             | Self::Plain(_) => return None,
         };
         Some(name.into())
@@ -223,9 +234,12 @@ impl Command {
             | Self::Switch(_)
             | Self::Reply(_)
             | Self::Attach
+            | Self::EditPhoto
             | Self::Found(_)
             | Self::Back
             | Self::Viewer(_)
+            | Self::ZoomReset
+            | Self::Extend(..)
             | Self::Plain(_) => "",
         };
         words.into()
@@ -247,6 +261,7 @@ impl Command {
                 | Self::Reply(_)
                 | Self::Found(_)
                 | Self::Viewer(_)
+                | Self::Extend(..)
                 | Self::Plain(_)
         )
     }
@@ -354,6 +369,7 @@ const FIXED: &[(&str, Command)] = &[
     ("ctrl-up", Command::Reply(true)),
     ("ctrl-down", Command::Reply(false)),
     ("ctrl-o", Command::Attach),
+    ("ctrl-e", Command::EditPhoto),
     ("f3", Command::Found(true)),
     ("shift-f3", Command::Found(false)),
     ("back", Command::Back),
@@ -364,12 +380,21 @@ const FIXED: &[(&str, Command)] = &[
     ("ctrl-]", Command::Viewer(View::Zoom(true))),
     ("ctrl--", Command::Viewer(View::Zoom(false))),
     ("ctrl-shift--", Command::Viewer(View::Zoom(false))),
+    ("ctrl-0", Command::ZoomReset),
     (",", Command::Viewer(View::Frame(false))),
     (".", Command::Viewer(View::Frame(true))),
     ("alt-left", Command::Viewer(View::Chapter(false))),
     ("alt-right", Command::Viewer(View::Chapter(true))),
     ("ctrl-enter", Command::Viewer(View::Full)),
     ("alt-enter", Command::Viewer(View::Full)),
+    ("shift-left", Command::Extend("left", false)),
+    ("shift-right", Command::Extend("right", false)),
+    ("shift-home", Command::Extend("home", false)),
+    ("shift-end", Command::Extend("end", false)),
+    ("ctrl-shift-left", Command::Extend("left", true)),
+    ("ctrl-shift-right", Command::Extend("right", true)),
+    ("ctrl-shift-home", Command::Extend("home", true)),
+    ("ctrl-shift-end", Command::Extend("end", true)),
     ("up", Command::Plain("up")),
     ("down", Command::Plain("down")),
     ("enter", Command::Plain("enter")),
@@ -735,6 +760,8 @@ pub struct Picker {
     pub at: Option<usize>,
     pub scroll: ScrollHandle,
     pub pick: Option<Pick>,
+    /// Which of those who are chosen the keys are at: `messages/chips.rs`
+    pub chip: Option<usize>,
     /// The height of the window that the box is in
     pub window: f32,
 }
@@ -744,6 +771,46 @@ pub struct Picker {
 const REPEAT: Duration = Duration::from_millis(1100);
 /// kEnterGuardQuiet
 const QUIET: Duration = Duration::from_millis(1500);
+
+/// The files of the box, how they go (as files, covered) and what they cost
+#[derive(Default)]
+pub struct Boxed {
+    pub photos: Vec<Attachment>,
+    how: (bool, bool),
+    price: i64,
+}
+
+impl Boxed {
+    /// The price goes with the files, and not to what is sent meanwhile.
+    fn take(photos: &mut Vec<Attachment>, how: (&mut bool, &mut bool), price: &mut i64) -> Self {
+        Self { photos: take(photos), how: (take(how.0), take(how.1)), price: take(price) }
+    }
+
+    fn put(self, photos: &mut Vec<Attachment>, how: (&mut bool, &mut bool), price: &mut i64) {
+        (*photos, (*how.0, *how.1), *price) = (self.photos, self.how, self.price);
+    }
+}
+
+/// A message that was put aside, with what it answers and passes on, and maybe
+/// with the files of the box: Data::ComposeStash
+struct Stashed {
+    text: Written,
+    reply: Option<Message>,
+    /// The number of that message as long as it is not here yet
+    asked: i64,
+    quoted: Option<Quoted>,
+    /// The same as in `Passing`
+    away: Option<(i64, Message)>,
+    passed: Option<Waiting>,
+    files: Option<Boxed>,
+}
+
+impl Stashed {
+    fn is_empty(&self) -> bool {
+        let answers = self.reply.is_some() || self.asked != 0 || self.away.is_some();
+        self.text.text.is_empty() && !answers && self.passed.is_none() && self.files.is_none()
+    }
+}
 
 /// What the keys remember. It belongs to the window and not to an account.
 #[derive(Default)]
@@ -780,8 +847,8 @@ pub struct Keys {
     pub before_menu: Option<FocusHandle>,
     pub menu_entry: Option<FocusHandle>,
     pub picker: Picker,
-    /// What was put aside with its answer, by account, chat and thread
-    stash: HashMap<(u32, i64, i64), (Written, Option<Message>)>,
+    /// What was put aside, by account, chat and thread; the newest is the last
+    stash: HashMap<(u32, i64, i64), Vec<Stashed>>,
     /// The window that this is about, and what belongs to the other ones
     window: Option<WindowId>,
     others: HashMap<WindowId, Keys>,
@@ -899,6 +966,11 @@ fn load(cx: &mut App) {
             KeyBinding::load(&keys, action, context, true, None, cx).ok()
         })
         .collect();
+    // kBlockquoteSequence goes by the sign too: a layout may have the full
+    // stop on another key, as the Russian one has.
+    let field = KeyBindingContextPredicate::parse(input::CONTEXT).unwrap().into();
+    let quote = KeyBinding::load("ctrl-shift-.", Box::new(input::Quote), Some(field), false, None, cx);
+    let bindings = bindings.into_iter().chain(quote.ok());
     cx.bind_keys(bindings);
 }
 
@@ -1010,6 +1082,9 @@ impl Rustgram {
         if cx.global::<Keys>().recording.is_some() {
             return self.shortcut_key(keystroke, window, cx);
         }
+        if keystroke.key == "escape" && crate::kit::scroll::stop_auto(window) {
+            return true;
+        }
         self.switcher_key(keystroke, window, cx)
     }
 
@@ -1034,6 +1109,12 @@ impl Rustgram {
             || self.login.is_some()
             || self.drawer
             || cx.global::<Keys>().legend
+    }
+
+    /// Whether an article is read and nothing lies over it.
+    fn article_leads(&self, cx: &App) -> bool {
+        let over = self.dialog.is_some() || self.settings.is_some() || cx.global::<Keys>().legend;
+        !self.articles.is_empty() && !over
     }
 
     fn run_one(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1090,12 +1171,37 @@ impl Rustgram {
         }
         match command {
             Plain(key) => return self.window_key(key, false, window, cx),
-            Switch(forward) => return self.switcher_tab(forward, window, cx),
+            Switch(forward) => return self.passing_step(forward, cx) || self.switcher_tab(forward, window, cx),
             Back => return self.key_step_out(window, cx),
+            // Iv::Controller: the page has these keys while it is read.
+            Search | Viewer(View::Zoom(_)) | ZoomReset if self.article_leads(cx) => {
+                match command {
+                    Viewer(View::Zoom(larger)) => self.article_zoom(Some(larger), cx),
+                    ZoomReset => self.article_zoom(None, cx),
+                    _ => self.article_find(window, cx),
+                }
+                return true;
+            }
+            StashMessage if !self.photos.is_empty() => return self.key_stash_files(window, cx),
+            // SendFilesBox::keyPressEvent and EditCaptionBox::keyPressEvent
+            Attach | EditPhoto if !self.photos.is_empty() => {
+                if self.dialog.is_some() || self.editor_focus(cx).is_some() {
+                    return false;
+                }
+                match command {
+                    Attach => self.pick_photos(window, cx),
+                    _ if self.editing.is_none() => return false,
+                    _ => self.editor_open(0, window, cx),
+                }
+                return true;
+            }
             _ => {}
         }
         if self.keys_covered(cx) {
             return false;
+        }
+        if let Extend(key, by_word) = command {
+            return self.key_extend(key, by_word, window, cx);
         }
         // AdminLog::Widget::setupShortcuts: the log hides its chat, and has
         // only the key of the search.
@@ -1105,6 +1211,10 @@ impl Rustgram {
         let in_chat = chat.is_some() && !self.search.focus_handle(cx).is_focused(window);
         let cursor = cx.global::<Keys>().cursor.filter(|id| self.chat(*id).is_some());
         match command {
+            // What the profile has nothing to search in leaves the key to the
+            // chat, unless it covers it.
+            Search if self.profile_leads(window) && self.profile_search(window, cx) => {}
+            Search if self.profile.is_some() && self.sections.hides => return false,
             Search => match self.selected {
                 Some(_) => self.open_finder(window, cx),
                 // Without a chat the field above the list searches: the
@@ -1171,7 +1281,7 @@ impl Rustgram {
                 self.ask_when(chat, None, model::now() + 3600, window, cx);
             }
             ToggleWebPagePreview => return in_chat && self.toggle_link_page(cx),
-            StashMessage => return in_chat && self.key_stash_message(cx),
+            StashMessage => return in_chat && self.key_stash_message(window, cx),
             // HistoryWidget::setupShortcuts: while the open chat shows the
             // button that records, these keys are its own, and the list of
             // chats does not get them.
@@ -1193,9 +1303,7 @@ impl Rustgram {
                 let archived = self.chat(id).is_some_and(|chat| chat.lists.contains_key(&ARCHIVE));
                 self.archive_chat(id, !archived, cx);
             }
-            // ponytail: the message under the mouse is not known to the
-            // window; it would have to be told by the rows of the chat.
-            ShowHighlightedMessageMenu => return false,
+            ShowHighlightedMessageMenu => return in_chat && self.key_marked_menu(cx),
             ShowChatMenu => {
                 let width = window.viewport_size().width;
                 match (chat.filter(|_| in_chat), cursor) {
@@ -1224,6 +1332,13 @@ impl Rustgram {
             Reply(_) => return false,
             Attach if in_chat && self.can_write() => self.pick_photos(window, cx),
             Attach => return false,
+            EditPhoto => {
+                let edited = self.editing.as_ref().filter(|message| in_chat && message.may_swap());
+                if !edited.and_then(|message| message.media.as_ref()).is_some_and(|media| media.clip.is_none()) {
+                    return false;
+                }
+                self.attach_edited(window, cx);
+            }
             Found(older) if self.finder.open => self.step_found(older, cx),
             Found(_) => return false,
             // All of these have returned above.
@@ -1231,7 +1346,7 @@ impl Rustgram {
             MediaPlay | MediaPause | MediaPlayPause | MediaStop | MediaPrevious | MediaNext => {
                 return false;
             }
-            MediaViewerFullscreen | Viewer(_) | Plain(_) | Switch(_) | Back => return false,
+            MediaViewerFullscreen | Viewer(_) | ZoomReset | Extend(..) | Plain(_) | Switch(_) | Back => return false,
         }
         cx.notify();
         true
@@ -1281,16 +1396,28 @@ impl Rustgram {
         if key == "space" && list && self.choice_key(shift, window, cx) {
             return true;
         }
+        if self.article_leads(cx) {
+            return self.article_key(key, shift, window, cx);
+        }
         // With Shift it is another key: `Key_Up && !commonModifiers` of
         // history_widget.cpp. Tab goes back with it, and a page is a page.
         if shift && !matches!(key, "tab" | "pageup" | "pagedown") {
             return false;
         }
         if self.dialog.is_some() {
-            return self.dialog_key(key, shift, window, cx);
+            return self.chips_key(key, window, cx) || self.dialog_key(key, shift, window, cx);
         }
         if self.settings.is_some() || self.login.is_some() {
             return self.page_key(key, shift, window, cx);
+        }
+        // SendFilesBox::keyPressEvent, wherever the focus is. In the caption
+        // Enter may begin a new line, and the editor over the box has its own.
+        let boxed = !self.photos.is_empty() && !typing(window) && self.editor_focus(cx).is_none();
+        if key == "enter" && boxed && !cx.global::<Keys>().legend {
+            if !Keys::repeats(cx) {
+                self.send_photos(window, cx);
+            }
+            return true;
         }
         if self.keys_covered(cx) {
             return false;
@@ -1298,8 +1425,18 @@ impl Rustgram {
         let focused = |field: &gpui::Entity<input::TextInput>| field.focus_handle(cx).is_focused(window);
         let (search, composer, finder) =
             (focused(&self.search), focused(&self.composer), focused(&self.find_input));
+        let panel = focused(&self.panel.find);
         let root = self.root_focus.is_focused(window);
         let page = matches!(key, "pageup" | "pagedown");
+        // ContentWidget::processScrollKey
+        if (root && !self.choosing() || page && !search && !finder) && self.profile_leads(window) {
+            // The page stands at the right edge of the window.
+            let size = window.viewport_size();
+            let at = point(size.width - px(30.), size.height / 2.);
+            if crate::kit::scroll::scroll_key(key, at, window) {
+                return true;
+            }
+        }
         // An empty field has no use for the keys that delete.
         let chosen = !self.chosen.ids.is_empty()
             && (root || (composer && self.composer.read(cx).text().is_empty()));
@@ -1311,8 +1448,9 @@ impl Rustgram {
             // at once, as requestSearch of history_view_compose_search.cpp
             // does, and F3 goes through what was found.
             "enter" if finder => self.search_inside(cx),
+            _ if page && finder && self.found_page(key, cx) => {}
             "up" if composer => return self.key_edit_last(window, cx),
-            _ if focused(&self.panel.find) || (root && self.panel.picked.is_some()) => return self.panel_key(key, window, cx),
+            _ if panel || (root && self.panel.picked.is_some()) => return self.panel_key(key, window, cx),
             _ if search || (root && self.selected.is_none()) => {
                 return self.list_key(key, search, window, cx);
             }
@@ -1325,10 +1463,47 @@ impl Rustgram {
         true
     }
 
+    /// Whether the keys are those of the profile and not of the chat: it takes
+    /// the place of the chat, or the pointer is over it.
+    /// ponytail: a profile has no focus of its own, so the pointer stands for it.
+    fn profile_leads(&self, window: &Window) -> bool {
+        let over = window.mouse_position().x > self.list.viewport_bounds().right();
+        self.profile.is_some() && (self.sections.hides || over)
+    }
+
+    /// Ctrl+F in the profile: among the members
+    fn profile_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(profile) = &self.profile else { return false };
+        match &profile.crowd.find {
+            _ if profile.section.is_some() => return self.media_find_key(window, cx),
+            Some(find) => window.focus(&find.focus_handle(cx), cx),
+            None if profile.members.is_empty() => return false,
+            None => self.crowd_find(window, cx),
+        }
+        true
+    }
+
+    /// Shift with the arrows, Home and End change what is selected in a message
+    /// of the open chat: keyPressEvent of history_inner_widget.cpp.
+    fn key_extend(&mut self, key: &str, by_word: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.root_focus.is_focused(window) || crate::ui::menu_shown(window, cx) {
+            return false;
+        }
+        let selected = self.selecting.clone();
+        let (chat, message) = selected.borrow().key();
+        let Some(message) = self.message(chat, message).filter(|_| self.selected == Some(chat)) else { return false };
+        let done = selected.borrow_mut().stretch(&message.text, key, by_word);
+        if done {
+            cx.notify();
+        }
+        done
+    }
+
     /// The arrow up in an empty field edits the last message: keyPressEvent
     /// of history_widget.cpp.
     fn key_edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.editing.is_some() || self.reply_to.is_some() || self.log_shown().is_some();
+        let answers = self.reply_to.is_some() || self.passing_away().is_some();
+        let busy = self.editing.is_some() || answers || self.log_shown().is_some();
         if busy || !self.can_write() || !self.composer.read(cx).text().is_empty() {
             return false;
         }
@@ -1344,15 +1519,18 @@ impl Rustgram {
         }
         // ElasticScroll::keyPressEvent: a page, or twenty pixels for an arrow
         let page = self.list.viewport_bounds().size.height;
+        let by = |by| crate::kit::scroll::scroll_list(&self.list, by);
         match key {
-            "pageup" => self.list.scroll_by(-page),
-            "pagedown" => self.list.scroll_by(page),
-            "up" => self.list.scroll_by(px(-20.)),
-            "down" => self.list.scroll_by(px(20.)),
+            "pageup" => by(-page),
+            "pagedown" => by(page),
+            "up" => by(px(-20.)),
+            "down" => by(px(20.)),
             // The button in place of the field: sendBotStartCommand.
             "enter" if self.may_start() => self.start_bot(cx),
             _ => return false,
         }
+        // A list tells its handler of the wheel only.
+        self.on_scroll(self.list.logical_scroll_top().item_ix, cx);
         cx.notify();
         true
     }
@@ -1436,36 +1614,99 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// Puts what is written aside with its answer, or brings back what was
+    /// What the open chat has put aside belongs there.
+    fn stash_place(&self) -> Option<(u32, i64, i64)> {
+        let chat = self.selected.filter(|_| self.can_write() && self.editing.is_none())?;
+        Some((self.number, chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
+    }
+
+    /// Whether the button that brings it back is wanted: StashManager::updateButton
+    pub fn has_stash(&self, cx: &App) -> bool {
+        self.stash_place().is_some_and(|place| cx.global::<Keys>().stash.contains_key(&place))
+    }
+
+    /// Puts the message that is being written aside, or brings back what was
     /// put aside: StashManager::exchange.
-    /// ponytail: only the text and the answer, and no button that shows the
-    /// stash; files in it need the box of `media/attach.rs`.
-    fn key_stash_message(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(chat) = self.selected else { return false };
-        if !self.can_write() || self.editing.is_some() {
-            return false;
-        }
-        let key = (self.number, chat, self.thread.as_ref().map_or(0, |thread| thread.root));
+    /// ponytail: the menu of its button, which deletes or sends it unseen, is
+    /// not here: it can be brought back and then sent or cleared.
+    pub fn key_stash_message(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(place) = self.stash_place() else { return false };
         let written = self.composer.read(cx).written();
-        let kept = cx.global_mut::<Keys>().stash.remove(&key);
-        if kept.is_none() && written.text.is_empty() {
+        let kept = self.stash_take(place, cx);
+        let now = self.stash_now(written, None);
+        if !now.is_empty() {
+            self.composer.update(cx, |field, cx| field.take(cx));
+            cx.global_mut::<Keys>().stash.entry(place).or_default().push(now);
+        } else if kept.is_none() {
             return false;
         }
-        let answered = self.reply_to.take();
-        let (text, reply_to) = kept.unwrap_or_default();
-        self.composer.update(cx, |field, cx| field.put(&text, cx));
-        if written.text.is_empty() {
-            self.reply_to = reply_to.or(answered);
-        } else {
-            self.reply_to = reply_to;
-            let keys = cx.global_mut::<Keys>();
-            keys.stash.insert(key, (written, answered));
-            let keys = keys.shortcuts.keys(Command::StashMessage);
-            let keys = keys.first().map(|keys| format!(": {}", show(keys))).unwrap_or_default();
-            self.notify_user(format!("{}{keys}", t("lng_stash_restore")), cx);
+        if let Some(kept) = kept {
+            self.stash_put(kept, window, cx);
         }
         cx.notify();
         true
+    }
+
+    /// The same for the box with files: StashManager::takeFromBox
+    fn key_stash_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let busy = self.dialog.is_some() || self.editor_focus(cx).is_some();
+        let Some(place) = self.stash_place().filter(|_| !busy) else { return false };
+        let kept = self.stash_take(place, cx);
+        let (files, caption) = (self.box_take(), self.caption.read(cx).written());
+        let now = self.stash_now(caption, Some(files));
+        self.cancel_photos(window, cx);
+        let empty = self.composer.read(cx).text().is_empty();
+        let (back, older) = if empty { (kept, None) } else { (None, kept) };
+        cx.global_mut::<Keys>().stash.entry(place).or_default().extend(older.into_iter().chain([now]));
+        if let Some(back) = back {
+            self.stash_put(back, window, cx);
+        }
+        true
+    }
+
+    /// The files of the box, which goes without them
+    pub fn box_take(&mut self) -> Boxed {
+        Boxed::take(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price)
+    }
+
+    pub fn box_put(&mut self, files: Boxed) {
+        files.put(&mut self.photos, (&mut self.as_files, &mut self.veil), &mut self.stars.price);
+    }
+
+    /// Takes all that the message has, so that nothing of it goes with the next
+    /// one: HistoryWidget::takeComposeStash.
+    fn stash_now(&mut self, text: Written, files: Option<Boxed>) -> Stashed {
+        let reply = self.reply_to.take();
+        let quoted = reply.as_ref().and_then(|message| self.take_quoted(message.id));
+        let (asked, away) = (take(&mut self.drafts.reply), self.passing_away_take());
+        Stashed { text, reply, asked, quoted, away, passed: self.passing_take(), files }
+    }
+
+    fn stash_take(&self, place: (u32, i64, i64), cx: &mut App) -> Option<Stashed> {
+        let stash = &mut cx.global_mut::<Keys>().stash;
+        let last = stash.get_mut(&place)?.pop();
+        stash.retain(|_, kept| !kept.is_empty());
+        last
+    }
+
+    fn stash_put(&mut self, kept: Stashed, window: &mut Window, cx: &mut Context<Self>) {
+        (self.reply_to, self.quoted, self.drafts.reply) = (kept.reply, kept.quoted, 0);
+        if kept.asked != 0 {
+            self.restore_reply(kept.asked, cx);
+        }
+        if let Some(key) = self.passing_key() {
+            self.passing.away.extend(kept.away.map(|away| (key, away)));
+            self.passing.waiting.extend(kept.passed.map(|passed| (key, passed)));
+        }
+        let field = match kept.files {
+            None => self.composer.clone(),
+            Some(files) => {
+                self.box_put(files);
+                self.caption.clone()
+            }
+        };
+        field.update(cx, |field, cx| field.put(&kept.text, cx));
+        window.focus(&field.focus_handle(cx), cx);
     }
 }
 
@@ -1473,6 +1714,18 @@ impl Rustgram {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_price_is_put_aside_with_its_photos() {
+        let photo = Attachment::plain("1.jpg".into());
+        let (mut photos, mut price) = (vec![photo], 25);
+        let (mut as_files, mut veil) = (false, true);
+        let kept = Boxed::take(&mut photos, (&mut as_files, &mut veil), &mut price);
+        // What goes meanwhile costs nothing.
+        assert_eq!((photos.len(), as_files, veil, price), (0, false, false, 0));
+        kept.put(&mut photos, (&mut as_files, &mut veil), &mut price);
+        assert_eq!((photos.len(), as_files, veil, price), (1, false, true, 25));
+    }
 
     #[test]
     fn the_list_of_chats_has_two_ends() {
@@ -1517,7 +1770,8 @@ mod tests {
         let usual = Shortcuts::default();
         let window = FIXED.iter().map(|(keys, command)| (keys.to_string(), vec![*command]));
         for (keys, commands) in window.chain(usual.now.iter().cloned()) {
-            let gives_way = |command: &Command| matches!(command, Command::Plain(_) | Command::Viewer(_));
+            let gives_way =
+                |command: &Command| matches!(command, Command::Plain(_) | Command::Viewer(_) | Command::Extend(..));
             let gives_way = commands.iter().all(gives_way);
             assert!(gives_way || !fields.contains(&keys), "{keys} is a key of the field");
         }
@@ -1591,6 +1845,51 @@ mod tests {
         for keys in ["ctrl-shift-l", "ctrl-]", "f5"] {
             assert_eq!(spell(&place(keys).unwrap()).as_deref(), Some(keys));
         }
+    }
+
+    /// The Russian layout as Windows has it (MapVirtualKeyExW, ToUnicodeEx): a
+    /// place of the English one, and what is written there without and with
+    /// shift. The letters keep their English names.
+    const RUSSIAN: [(&str, &str, &str); 21] = [
+        ("`", "ё", "Ё"), ("-", "-", "_"), ("=", "=", "+"), ("[", "х", "Х"), ("]", "ъ", "Ъ"), ("\\", "\\", "/"),
+        (";", "ж", "Ж"), ("'", "э", "Э"), (",", "б", "Б"), (".", "ю", "Ю"), ("/", ".", ","),
+        ("1", "1", "!"), ("2", "2", "\""), ("3", "3", "№"), ("4", "4", ";"), ("5", "5", "%"),
+        ("6", "6", ":"), ("7", "7", "?"), ("8", "8", "*"), ("9", "9", "("), ("0", "0", ")"),
+    ];
+
+    /// The press that a row stands for in this layout, by the place of its key
+    /// or by its sign: WindowsKeyboardMapper of GPUI
+    fn russian(keys: &str, by_place: bool) -> Keystroke {
+        let mut keys = Keystroke::parse(Box::leak(keys.to_string().into_boxed_str())).unwrap();
+        let key = keys.key.as_str();
+        let found = RUSSIAN.iter().find(|(place, plain, shifted)| match by_place {
+            true => *place == key,
+            false => *plain == key || *shifted == key,
+        });
+        if let Some((_, plain, shifted)) = found {
+            let shift = keys.modifiers.shift || (!by_place && *shifted == key);
+            keys.key = if shift { *shifted } else { *plain }.into();
+            keys.modifiers.shift = false;
+        }
+        keys
+    }
+
+    #[test]
+    fn in_the_russian_layout_the_keys_stay_in_their_places() {
+        let mut seen = HashMap::new();
+        for (keys, context, _) in table(&Shortcuts::default()) {
+            let pressed = russian(&keys, true);
+            let before = seen.insert((context, pressed), keys.clone());
+            assert_eq!(before, None, "{keys} is the same key");
+        }
+        let now = |keys: &str| russian(keys, true).key;
+        assert_eq!([now("ctrl-e"), now("ctrl-0"), now("ctrl-="), now("ctrl--")], ["e", "0", "=", "-"]);
+        // The quote is where the English layout has the full stop, and where
+        // the Russian one does. Nothing else is there.
+        assert_eq!(russian("ctrl-shift-.", true).key, "Ю");
+        let sign = russian("ctrl-shift-.", false);
+        assert_eq!((sign.key.as_str(), &sign), (",", &russian("ctrl-shift-/", true)));
+        assert!(seen.keys().all(|(_, pressed)| *pressed != sign));
     }
 
     #[test]

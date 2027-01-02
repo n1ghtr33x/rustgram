@@ -312,6 +312,12 @@ pub fn unwrapped(
     let right = sent.is_some() && !row.wide;
     let beside = time_width + pin_width(message);
     let plate = plate.right(px(if right { 0. } else { -beside }));
+    // As under a photo: the time chooses the message and pulls it out of the chat.
+    let (view, id) = (row.view.clone(), message.id);
+    let plate = plate.id(("stamp-plate", message.id as u64)).on_click(move |_, _, cx| {
+        let _ = view.update(cx, |this, cx| this.choose_message(id, false, cx));
+    });
+    let plate = crate::chats::carry::pulls(plate, std::rc::Rc::new([message.id].into()), row);
     let words = crate::media::speech::round_button(message, right, beside, room - body_width, row);
     let body = body.child(plate).children(words);
     let side = message.reply.as_ref().map(|reply| {

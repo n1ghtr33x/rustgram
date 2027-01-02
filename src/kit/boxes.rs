@@ -54,8 +54,7 @@ pub enum Dialog {
     Status(crate::stickers::status::Statuses),
     /// Saving a chat to the disk
     Export { chat: i64 },
-    /// Beginning the call of a group, or ending it for everybody
-    StartRoom { chat: i64 },
+    /// Ending the call of a group for everybody
     EndRoom { chat: i64, room: i32 },
     LinkCall(Step),
     Contact { user: i64, first: Entity<TextInput>, last: Entity<TextInput>, share: bool },
@@ -642,9 +641,10 @@ impl Rustgram {
         if let Some(Dialog::Contacts(crate::people::contacts::Contacts::Making(page))) = &closed {
             self.making_closed(page, window, cx);
         }
-        // Nobody was chosen, so nobody gets what was to be passed on.
+        // Nobody was chosen, so nobody gets what was to be passed on or answered.
         if let Some(Dialog::Talks { chat }) = &closed {
             self.passing.waiting.remove(&(*chat, 0));
+            self.passing.away.remove(&(*chat, 0));
         }
         if let Some(Dialog::ThemeKeep(keep)) = &closed {
             keep.back(cx);
@@ -774,7 +774,7 @@ impl Rustgram {
         // those who ask to be let in.
         let tells = matches!(dialog, Dialog::Alert(_) | Dialog::Notice(_) | Dialog::Giveaway(_) | Dialog::Qr(_) | Dialog::Open(_))
             || matches!(dialog, Dialog::Sure(crate::groups::manage::Sure::Everybody { .. }))
-            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_)));
+            || self.boxes.under.iter().any(|(under, _)| matches!(under, Dialog::Story(_) | Dialog::Calls(_)));
         if !tells {
             self.web_pending = None;
             self.boxes.under.clear();
@@ -789,7 +789,6 @@ impl Rustgram {
                 self.erase_chat(chat, remove, revoke, cx)
             }
             Dialog::Leave { chat } => self.quit_chat(chat, cx),
-            Dialog::StartRoom { chat } => self.start_room(chat, cx),
             Dialog::EndRoom { room, .. } => self.end_room(room, cx),
             Dialog::LinkCall(step) => self.do_link_call(step, cx),
             Dialog::Contact { user, first, last, share } => {
@@ -999,10 +998,6 @@ impl Rustgram {
                 let note = say("own_leave", &[("what", &what), ("value", &self.chat_name(*chat))]);
                 (head, text(note), t("lng_profile_action_short_leave"), "attentionButtonFg")
             }
-            Dialog::StartRoom { chat } => {
-                let note = say("own_start_a_call_in", &[("value", &self.chat_name(*chat))]);
-                ("", text(note), t("lng_group_call_recording_start_button"), "lightButtonFg")
-            }
             Dialog::LinkCall(step) => self.link_call_box(step, scale, cx),
             Dialog::EndRoom { chat: 0, .. } => (
                 self.room_word(0),
@@ -1111,7 +1106,8 @@ impl Rustgram {
                     },
                 );
                 let action = if to.is_empty() { "" } else { t("lng_context_forward_msg") };
-                (t("lng_forward_choose"), body, action, "lightButtonFg")
+                let title = if self.passing.answers { t("lng_reply_in_another_chat") } else { t("lng_forward_choose") };
+                (title, body, action, "lightButtonFg")
             }
             Dialog::Topic { chat, find } => {
                 let chat = *chat;
@@ -1549,6 +1545,9 @@ impl Rustgram {
         let frame = anim::show_as("box-in", anim::BOX_DURATION, anim::linear, frame, |el, t| el.opacity(t));
         let shade = div()
             .track_focus(&self.dialog_focus)
+            // A press leaves the keys in the field: the right button, whose
+            // menu gives them back to where they were.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Paying takes a click on the button. A button that the
                 // keys have come to is pressed by Enter itself.

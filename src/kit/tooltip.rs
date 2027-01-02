@@ -193,7 +193,8 @@ fn watch(
             if let Some((at, text)) = shown.and_then(|at| Some((at, what(bounds, at, window, cx)?))) {
                 // defaultTooltip
                 let mut plate = div()
-                    .max_w(px(800.)) // widthMax
+                    // widthMax, and never more than there is of the window
+                    .max_w(px(800.).min(window.viewport_size().width - px(20.)))
                     .px(px(5.)) // textPadding
                     .py(px(2.))
                     .rounded(px(3.)) // roundRadiusSmall

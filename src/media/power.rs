@@ -213,7 +213,8 @@ fn arrow(open: bool) -> impl IntoElement {
 
 /// powerSavingButton
 fn line(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
-    let row = div().id(id).relative().flex_none().h(px(36.)).pl(px(57.)).flex().items_center().cursor_pointer();
+    let row = crate::ui::key_stop(div().id(id), "windowBgOver");
+    let row = row.relative().flex_none().h(px(36.)).pl(px(57.)).flex().items_center().cursor_pointer();
     row.hover(|s| s.bg(c("windowBgOver"))).child(anim::ripple("ripple", None))
 }
 

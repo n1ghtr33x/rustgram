@@ -1,6 +1,7 @@
 //! The window of a call of two people or of a video chat: calls_window.cpp,
 //! and of calls_panel.cpp and calls_group_panel.cpp where it stands and what
-//! its cross does. What is in it is drawn by `call_view` and `group_view`.
+//! its cross does, when it fills the whole screen and when its buttons hide.
+//! What is in it is drawn by `call_view` and `group_view`.
 
 use crate::{
     app::{accounts::Shell, hidden, layout::numbers, rooms::hide_away},
@@ -13,10 +14,10 @@ use crate::{
     ui::{LINE, Rustgram, TITLE, title_bar},
 };
 use gpui::{
-    AnyWindowHandle, Context, Entity, KeyDownEvent, Render, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
-    div, prelude::*, px, size,
+    AnyWindowHandle, Context, Entity, KeyDownEvent, MouseMoveEvent, Render, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos},
@@ -28,6 +29,10 @@ const USUAL: (f32, f32) = (720., 540.);
 const LEAST: (f32, f32) = (380., 520.);
 /// groupCallWidthRtmp and groupCallHeightRtmp
 const STREAM: (f32, f32) = (720., 580.);
+/// kHideControlsTimeout after the last move of the mouse in a large window,
+/// and kHideControlsQuickTimeout after the mouse has left a usual one
+const REST: Duration = Duration::from_secs(5);
+const LEFT: Duration = Duration::from_secs(2);
 
 pub struct CallWindow {
     view: WeakEntity<Rustgram>,
@@ -35,13 +40,20 @@ pub struct CallWindow {
     title: String,
     /// Whether it stands over all other windows
     pinned: bool,
+    /// Whether it fills the screen or is maximized
+    large: bool,
+    /// A hidden window only looks as if it filled the screen.
+    full: bool,
+    /// Whether the buttons over a film are there, and when they hide
+    buttons: bool,
+    rests: Option<Instant>,
 }
 
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::kit::scale::keep(window, cx);
         // It closes with an account that is gone.
-        let Some(view) = self.view.upgrade() else { return div() };
+        let Some(view) = self.view.upgrade() else { return div().id("call-window") };
         let title = view.read(cx).call_title();
         if title != self.title {
             window.set_window_title(&title);
@@ -55,9 +67,13 @@ impl Render for CallWindow {
         });
         let scale = window.scale_factor();
         // A window as large as the screen would hide all the others for good.
-        let large = window.is_maximized() || window.is_fullscreen();
+        let full = self.is_full(window);
+        let large = window.is_maximized() || full;
         if large && self.pinned {
             self.pin(false, window);
+        }
+        if large != std::mem::replace(&mut self.large, large) {
+            self.wake(large.then_some(REST), cx);
         }
         let name = if self.pinned { "calls_navbar_pin_filled" } else { "calls_navbar_pin" };
         let color = c(if self.pinned { "titleButtonFgActiveOver" } else { "titleButtonFgActive" });
@@ -83,9 +99,43 @@ impl Render for CallWindow {
                     view.notify_user(t(words).into(), cx)
                 });
             }));
-        let bar = title_bar(window, scale).relative().children((!large).then_some(pin));
+        // Its middle button gives the whole screen: maximizeRequests
+        let name = if large { "title_button_restore" } else { "title_button_maximize" };
+        let grow = div()
+            .id("call-full")
+            .absolute()
+            .top_0()
+            .right(px(36.))
+            .size_full()
+            .w(px(36.))
+            .occlude()
+            .bg(c("titleBgActive"))
+            .child(div().size_full().hover(|s| s.bg(c("titleButtonBgActiveOver"))).child(icon(name, c("titleButtonFgActive"), scale)))
+            .on_click(cx.listener(|this, _, window, cx| this.fill(window, cx)));
+        let bar = title_bar(window, scale).relative().children((!large).then_some(pin)).child(grow);
+        let moved = cx.listener(|this: &mut Self, _: &MouseMoveEvent, _, cx| {
+            let rests = this.large.then_some(REST);
+            this.wake(rests, cx);
+        });
+        let left = cx.listener(|this: &mut Self, inside: &bool, _, cx| {
+            if !inside && !this.large {
+                this.wake(Some(LEFT), cx);
+            }
+        });
+        let back = cx.listener(|this: &mut Self, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" && this.is_full(window) {
+                this.fill(window, cx);
+                cx.stop_propagation();
+            }
+        });
+        let buttons = self.buttons;
         view.update(cx, |this, cx| {
-            let panel = this.call_panel(scale, cx).or_else(|| this.room_panel(scale, window, cx));
+            let filmed = this.call.as_ref().is_some_and(|call| call.shown.iter().any(Option::is_some));
+            // The picture has the whole screen, and the bar lies over it.
+            let over = full && filmed;
+            let bar = bar.when(over, |el| el.absolute().when(!buttons && this.call_hides(), |el| el.invisible()));
+            let top = if over { 0. } else { TITLE };
+            let panel = this.call_panel(top, buttons, scale, window, cx).or_else(|| this.room_panel(scale, window, cx));
             let menu = this.room_menu(scale, cx);
             let asks = this.call_asks();
             let boxes = if asks { this.render_boxes(scale, Instant::now(), window, cx) } else { None };
@@ -94,9 +144,12 @@ impl Render for CallWindow {
                 this.windows.told = this.notice_number();
             }
             div()
+                .id("call-window")
                 .track_focus(&this.root_focus)
                 .size_full()
                 .relative()
+                .on_mouse_move(moved)
+                .on_hover(left)
                 .font_family(FONT)
                 .text_size(px(13.))
                 .line_height(px(LINE))
@@ -109,10 +162,11 @@ impl Render for CallWindow {
                         "space" => this.room_talk(window, cx),
                         "escape" => {
                             let menu = this.close_room_menus();
-                            if !menu && this.windows.asks && this.dialog.is_some() {
+                            let asks = !menu && this.windows.asks && this.dialog.is_some();
+                            if asks {
                                 this.close_dialog(window, cx);
                             }
-                            true
+                            menu || asks
                         }
                         _ => false,
                     };
@@ -121,8 +175,9 @@ impl Render for CallWindow {
                         cx.notify();
                     }
                 }))
-                .child(bar)
+                .on_key_down(back)
                 .children(panel)
+                .child(bar)
                 .children(menu)
                 .children(boxes)
                 .children(notice)
@@ -190,7 +245,16 @@ impl Shell {
                     }
                 })
                 .detach();
-                CallWindow { view: own.downgrade(), main, title: String::new(), pinned: false }
+                CallWindow {
+                    view: own.downgrade(),
+                    main,
+                    title: String::new(),
+                    pinned: false,
+                    large: false,
+                    full: false,
+                    buttons: true,
+                    rests: None,
+                }
             })
         });
         view.update(cx, |this, _| this.windows.call = Some(None));
@@ -225,6 +289,47 @@ impl Shell {
 }
 
 impl CallWindow {
+    fn is_full(&self, window: &Window) -> bool {
+        window.is_fullscreen() || self.full
+    }
+
+    /// toggleFullScreen: the whole screen, or back from there
+    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_maximized() {
+            window.zoom_window();
+        } else {
+            self.full = hidden::on() && !self.full;
+            hidden::toggle_fullscreen(window);
+        }
+        cx.notify();
+    }
+
+    /// The buttons over a film are there again, and hide after a while.
+    fn wake(&mut self, rests: Option<Duration>, cx: &mut Context<Self>) {
+        let waits = self.rests.is_some();
+        self.rests = rests.map(|rests| Instant::now() + rests);
+        if !std::mem::replace(&mut self.buttons, true) {
+            cx.notify();
+        }
+        if waits || self.rests.is_none() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            while let Ok(Some(rests)) = this.read_with(cx, |this, _| this.rests) {
+                let left = rests.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    let _ = this.update(cx, |this, cx| {
+                        (this.buttons, this.rests) = (false, None);
+                        cx.notify();
+                    });
+                    break;
+                }
+                cx.background_executor().timer(left).await;
+            }
+        })
+        .detach();
+    }
+
     fn pin(&mut self, on: bool, window: &Window) {
         self.pinned = on;
         let Some(handle) = hidden::handle(window) else { return };
@@ -250,6 +355,15 @@ impl CallWindow {
 }
 
 impl Rustgram {
+    /// The whole screen for the call, or back from there
+    pub fn call_fill(&self, cx: &mut Context<Self>) {
+        if let Some(open) = self.windows.call.flatten() {
+            cx.defer(move |cx| {
+                let _ = open.update(cx, |this, window, cx| this.fill(window, cx));
+            });
+        }
+    }
+
     /// Whether a call is shown in its window and not only in the strip
     fn is_call_large(&self) -> bool {
         self.call.as_ref().is_some_and(|call| !call.small) || self.group.as_ref().is_some_and(|group| !group.small)
@@ -299,6 +413,8 @@ impl Rustgram {
     fn call_cross(&mut self, cx: &mut Context<Self>) -> bool {
         match self.call.as_ref().map(|call| &call.stage) {
             Some(Stage::Ready | Stage::Asking | Stage::Incoming | Stage::Ended(_)) => self.hang_up(cx),
+            // A planned one is not joined yet.
+            None if self.group.as_ref().is_some_and(|group| group.waits) => self.leave_room(None, cx),
             _ => self.call_shrink(),
         }
         cx.notify();

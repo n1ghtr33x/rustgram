@@ -144,7 +144,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_log_out_of_all" = "Выйти из всех аккаунтов";
 "own_forgot_the_code" = "Забыли код?";
 "own_finish_the_recording_first_2" = "Сначала закончите запись";
-"own_cant_lock_during_a" = "Во время звонка заблокировать нельзя";
 "own_the_current_code_is" = "Неверный текущий код";
 "own_the_passcode_is_off" = "Код-пароль выключен";
 "own_could_not_save_the" = "Не получилось сохранить код";
@@ -254,7 +253,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_microphone_works_for" = "Микрофон действует для звонков и голосовых, динамик и камера для звонков.";
 "own_for_calls_with_headphones" = "Для звонков. В наушниках эхо лучше не убирать: голос может пропадать.";
 "own_end_the_call_in" = "Сначала завершите звонок в другом аккаунте";
-"own_leave_the_group_call" = "Сначала выйдите из группового звонка";
 "own_this_person_does_not" = "Этот человек не принимает звонки от вас";
 "own_could_not_call" = "Не удалось позвонить: {message}";
 "own_could_not_answer" = "Не удалось ответить";
@@ -308,7 +306,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_you_cant_show_video" = "Здесь вам нельзя показывать видео";
 "own_muted_for_you" = "звук выключен для вас";
 "own_wants_to_speak" = "хочет говорить";
-"own_dont_remind_me" = "Не напоминать";
 "own_unknown_participant" = "Неизвестный участник";
 "own_you" = "{name} (вы)";
 "own_raise_your_hand" = "Поднять руку";
@@ -320,7 +317,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_turn_the_microphone_off" = "Выключить микрофон";
 "own_mute_for_me" = "Не слышать";
 "own_unmute_for_me" = "Снова слышать";
-"own_remove_from_the_call" = "Удалить из звонка";
 "own_copy_the_link" = "Скопировать ссылку";
 "own_invite_participants" = "Позвать участников";
 "own_call_title" = "Название звонка";
@@ -337,10 +333,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_members#other" = "участника";
 "own_could_not_create_the_call" = "Не удалось создать звонок: {message}";
 "own_this_call_has_already" = "Этот звонок уже завершён или недоступен";
-"own_invited" = "Позвали: {value}";
 "own_could_not_invite" = "Не удалось позвать";
 "own_could_not_remove_the" = "Не удалось удалить участника";
-"own_the_invitation_is_sent" = "Приглашение отправлено: {name}";
 "own_already_in_the_call" = "Уже в звонке: {name}";
 "own_cant_be_invited_because" = "{name}: приглашать нельзя из-за настроек. Отправьте ссылку.";
 "own_access_to_this_call" = "{name}: доступ к этому звонку закрыт";
@@ -538,7 +532,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_leaving_a_group" = "Выход из группы";
 "own_the_group" = "группу";
 "own_leave" = "Покинуть {what} «{value}»?";
-"own_start_a_call_in" = "Начать звонок в «{value}»? Участники увидят его в чате и смогут присоединиться. Ваш микрофон сначала будет выключен.";
 "own_end_this_call_for" = "Завершить этот звонок для всех участников?";
 "own_end_the_call_in_for" = "Завершить звонок в «{value}» для всех участников?";
 "own_blocking" = "Блокировка";
@@ -718,6 +711,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_there_is_no_such" = "Такой даты нет";
 "own_time_is_written_like" = "Время пишется так: 18:30";
 "own_this_time_has_already" = "Это время уже прошло";
+"own_you_can_plan_no_more" = "Запланировать можно не больше чем на {count} дней вперёд";
 "own_you_can_schedule_no" = "Отложить можно не больше чем на год";
 "own_remind_me" = "Напомнить мне";
 "own_in_an_hour" = "Через час";

@@ -7,7 +7,7 @@ use crate::{
     kit::{anim, emoji, icons::icon, input::{InputEvent, TextInput}, lang::t, theme::c},
     media::motion,
     stickers::{
-        panel::{EMOJI_COLUMNS, INNER, StickerRow},
+        panel::{CATEGORIES, EMOJI_COLUMNS, INNER, StickerRow},
         panel_find::{Row, langs, made_up_custom, nothing, want},
         sets::cover,
     },
@@ -40,17 +40,6 @@ const PAUSE: Duration = Duration::from_millis(400);
 const FOOTER: f32 = 36.;
 const STEP: f32 = 30.;
 const AREA: f32 = 28.;
-/// The signs and the names of the categories of emoji
-const CATEGORIES: [(&str, &str); 8] = [
-    ("emoji_emoji_recent", "lng_recent_stickers"),
-    ("emoji_emoji_smile", "lng_emoji_category1"),
-    ("emoji_emoji_nature", "lng_emoji_category2"),
-    ("emoji_emoji_food", "lng_emoji_category3"),
-    ("emoji_emoji_activities", "lng_emoji_category4"),
-    ("emoji_emoji_travel", "lng_emoji_category5"),
-    ("emoji_emoji_objects", "lng_emoji_category6"),
-    ("emoji_emoji_love", "lng_emoji_category7"),
-];
 /// ponytail: a pasted picture is written into the drawing anew with every
 /// change of the scene, so it is kept no larger than this.
 const LARGEST: u32 = 1280;

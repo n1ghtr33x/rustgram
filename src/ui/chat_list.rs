@@ -97,6 +97,9 @@ impl Rustgram {
         let chats = self.key_list_chats(window, cx);
         let cursor = cx.global::<Keys>().cursor;
         let now = cursor.and_then(|id| chats.iter().position(|other| *other == id));
+        if search && self.frequent_key(key, now, window, cx) {
+            return true;
+        }
         // selectSkipPage: as many rows as the list shows at once
         let height = self.chat_list.scroll.bounds().size.height.as_f32();
         let page = ((height / ROW) as usize).max(1);
@@ -141,6 +144,8 @@ impl Rustgram {
             _ => return false,
         };
         let Some(id) = chats.get(to.min(chats.len().saturating_sub(1))).copied() else { return false };
+        // One thing is chosen: this row, and nobody in the strip over the list.
+        self.recent.at = None;
         let keys = cx.global_mut::<Keys>();
         (keys.cursor, keys.reveal) = (Some(id), true);
         cx.notify();

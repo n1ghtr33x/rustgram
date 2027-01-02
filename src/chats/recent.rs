@@ -3,17 +3,18 @@
 
 use crate::kit::lang::say;
 use crate::{
+    app::keys::Keys,
     chats::secret::Ask,
     kit::boxes::Dialog,
     kit::emoji,
     kit::lang::t,
     groups::manage::Page,
-    telegram::model::{ChatKind, Message},
+    telegram::model::{Chat, ChatKind, Message},
     telegram::td::CHANNELS,
     kit::theme::c,
     ui::{Rustgram, avatar},
 };
-use gpui::{AnyElement, Context, Div, Focusable, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Focusable, FontWeight, ScrollHandle, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
 use tdlib_rs::{
     enums::{self, Chats, SupergroupFullInfo},
@@ -32,6 +33,9 @@ pub struct Recent {
     pub menu: Option<(i64, gpui::Point<gpui::Pixels>)>,
     /// Whether all of those people are shown, and not only one line of them
     all: bool,
+    /// Which of them the arrows have come to, and how their line is scrolled
+    pub at: Option<usize>,
+    line: ScrollHandle,
     /// Whether the search field is being used
     open: bool,
     /// When the user left it
@@ -54,6 +58,35 @@ impl Recent {
         let top = std::mem::take(&mut self.top);
         Self { chats: std::mem::take(&mut self.chats), top, ..Self::default() }
     }
+}
+
+/// Where a key leads from the strip with people or into it
+#[derive(Debug, PartialEq)]
+enum Walk {
+    /// To one of the people
+    To(usize),
+    /// To the list below them
+    Down,
+    /// To nobody
+    Out,
+}
+
+/// The keys of a strip with `count` people, `inrow` of them in a line: `at` is
+/// where they are in it, and `below` in the list under it. Nothing for a key
+/// that is not for the strip. selectJumpChats and selectByKeyboard.
+fn strolled(key: &str, at: Option<usize>, below: Option<usize>, count: usize, inrow: usize) -> Option<Walk> {
+    let last = count.checked_sub(1)?;
+    Some(match (key, at) {
+        ("down" | "right", None) if below.is_none() => Walk::To(0),
+        ("up", None) if below == Some(0) => Walk::To(last / inrow * inrow),
+        ("left", Some(at)) => Walk::To(at.saturating_sub(1)),
+        ("right", Some(at)) => Walk::To((at + 1).min(last)),
+        ("up", Some(at)) => at.checked_sub(inrow).map_or(Walk::Out, Walk::To),
+        ("down", Some(at)) if at / inrow < last / inrow => Walk::To((at + inrow).min(last)),
+        ("down" | "pagedown", Some(_)) => Walk::Down,
+        ("pageup", Some(_)) => Walk::Out,
+        _ => return None,
+    })
 }
 
 /// Puts a chat first and forgets the oldest ones.
@@ -175,18 +208,61 @@ impl Rustgram {
         }
     }
 
+    /// The people one writes to most, whether they do not all fit in one line,
+    /// and how many do
+    fn frequent_people(&self) -> (Vec<&Chat>, bool, usize) {
+        let top: Vec<_> = self.recent.top.iter().filter_map(|id| self.chat(*id)).collect();
+        let inrow = ((self.chat_list.scroll.bounds().size.width.as_f32() - 8.) / 66.) as usize;
+        (top.clone(), top.len() > inrow, inrow)
+    }
+
+    /// The keys of that strip while the empty search field has the focus. `now`
+    /// is the row of the list that the arrows are at.
+    pub fn frequent_key(&mut self, key: &str, now: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.recent.open || self.searching(cx) {
+            return false;
+        }
+        let (people, more, inrow) = self.frequent_people();
+        let ids: Vec<i64> = people.iter().map(|chat| chat.id).collect();
+        let inrow = if self.recent.all && more { inrow.max(1) } else { ids.len() };
+        let at = self.recent.at.filter(|at| *at < ids.len());
+        if let Some(at) = at.filter(|_| key == "enter") {
+            if !Keys::repeats(cx) {
+                self.add_recent(ids[at], cx);
+                self.open(ids[at], window, cx);
+                Keys::spend(cx);
+            }
+            return true;
+        }
+        let Some(walk) = strolled(key, at, now, ids.len(), inrow) else { return false };
+        self.recent.at = None;
+        match walk {
+            Walk::To(at) => {
+                self.recent.at = Some(at);
+                self.recent.line.scroll_to_item(at);
+                self.chat_list.scroll.set_offset(Default::default());
+                cx.global_mut::<Keys>().cursor = None;
+            }
+            // The list takes the key as if nothing was chosen yet.
+            Walk::Down => return false,
+            Walk::Out => {}
+        }
+        cx.notify();
+        true
+    }
+
     /// Faces of the people one writes to most, above what was found lately
     pub fn frequent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let top: Vec<_> = self.recent.top.iter().filter_map(|id| self.chat(*id)).collect();
         // The faces that do not fit in one line can be shown under it.
-        let more = top.len() as f32 * 66. + 8. > self.chat_list.scroll.bounds().size.width.as_f32();
+        let (top, more, _) = self.frequent_people();
         let all = self.recent.all && more;
         if !self.recent.open || top.is_empty() {
             return None;
         }
         let faces: Vec<_> = top
             .into_iter()
-            .map(|chat| {
+            .enumerate()
+            .map(|(at, chat)| {
                 let id = chat.id;
                 let first = chat.title.split_whitespace().next().unwrap_or_default().to_string();
                 div()
@@ -200,6 +276,7 @@ impl Rustgram {
                     .gap(px(5.))
                     .cursor_pointer()
                     .hover(|s| s.bg(c("windowBgOver")))
+                    .when(self.recent.at == Some(at), |el| el.bg(c("windowBgOver")))
                     .child(avatar(chat.peer, &chat.title, chat.photo.as_ref(), 46.))
                     .child(
                         div()
@@ -216,6 +293,12 @@ impl Rustgram {
                             cx.notify();
                         },
                     ))
+                    // The middle button, as Ctrl: showInNewWindow
+                    .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.is_middle_click() {
+                            this.room_ask_chat(id, window, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         if event.modifiers().control {
                             return this.room_ask_chat(id, window, cx);
@@ -250,6 +333,7 @@ impl Rustgram {
             });
         let faces = div()
             .id("frequent")
+            .track_scroll(&self.recent.line)
             .flex()
             .map(|el| if all { el.flex_wrap() } else { el.overflow_x_scroll() })
             .px(px(4.))
@@ -435,6 +519,26 @@ async fn open_history(group: i64, client: i32) -> Result<i64, types::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_go_through_the_faces_and_to_the_list() {
+        let one = |key, at, below| strolled(key, at, below, 5, 5);
+        assert_eq!(one("down", None, None), Some(Walk::To(0)));
+        assert_eq!(one("left", None, None), None);
+        assert_eq!(one("right", Some(4), None), Some(Walk::To(4)));
+        assert_eq!(one("down", Some(2), None), Some(Walk::Down));
+        assert_eq!(one("up", Some(2), None), Some(Walk::Out));
+        assert_eq!(one("up", None, Some(0)), Some(Walk::To(0)));
+        // A page leaves the faces: nobody of them stays chosen.
+        assert_eq!((one("pagedown", Some(2), None), one("pageup", Some(2), None)), (Some(Walk::Down), Some(Walk::Out)));
+        // The list has its own keys.
+        assert_eq!((one("up", None, Some(1)), one("down", None, Some(0))), (None, None));
+        let two = |key, at| strolled(key, at, None, 5, 3);
+        assert_eq!((two("down", Some(1)), two("down", Some(2))), (Some(Walk::To(4)), Some(Walk::To(4))));
+        assert_eq!((two("down", Some(3)), two("up", Some(4))), (Some(Walk::Down), Some(Walk::To(1))));
+        assert_eq!(strolled("up", None, Some(0), 5, 3), Some(Walk::To(3)));
+        assert_eq!(strolled("down", None, None, 0, 0), None);
+    }
 
     #[test]
     fn the_newest_find_is_first_and_only_once() {

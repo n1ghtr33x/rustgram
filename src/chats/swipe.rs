@@ -13,13 +13,14 @@
 
 use crate::{
     chats::quick::{Label, Quick},
-    kit::{anim, theme::c},
-    telegram::model::{ALL, ARCHIVE},
-    ui::Rustgram,
+    kit::{anim, backdrop, icons::icon, theme::c},
+    messages::quotes::Quoted,
+    telegram::model::{ALL, ARCHIVE, Way},
+    ui::{Row, Rustgram},
 };
 use gpui::{
-    Canvas, Context, Div, Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, prelude::*, px,
+    App, Bounds, Canvas, Context, Div, Focusable, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, point, prelude::*, px,
 };
 use std::{
     collections::VecDeque,
@@ -64,6 +65,14 @@ pub enum Goal {
     Shut,
     /// To the picture beside this one in the viewer
     Leaf { next: bool },
+    /// To another tab of the panel with emoji, or of the search
+    Tab { next: bool },
+    Found { next: bool },
+    /// An answer to a message of the open chat, or to one picture of the
+    /// album that `row` is
+    Reply { row: i64, message: i64 },
+    /// Out of the open chat, or out of the section over it
+    Leave,
 }
 
 /// What a swipe to the left and one to the right lead to
@@ -78,7 +87,7 @@ const LIST: Place = Place("", None);
 
 impl Goal {
     fn is_back(self) -> bool {
-        !matches!(self, Self::Quick { .. })
+        !matches!(self, Self::Quick { .. } | Self::Reply { .. })
     }
 
     /// So wide is a swipe that is far enough.
@@ -88,7 +97,7 @@ impl Goal {
 
     /// reachRatioDuration, or else kBounceDuration
     fn reach_ms(self) -> u64 {
-        if self.is_back() { 500 } else { anim::SLIDE_WRAP_DURATION }
+        if matches!(self, Self::Quick { .. }) { anim::SLIDE_WRAP_DURATION } else { 500 }
     }
 }
 
@@ -286,7 +295,7 @@ impl Swipe {
             false if sure && enough(ratio) => shown.reach = (true, Some(now)),
             // kResetReachedOn; provideReachOutRatio is only there for a row.
             true if ratio < 0.95 => {
-                shown.reach = (false, (!goal.is_back()).then(Instant::now));
+                shown.reach = (false, matches!(goal, Goal::Quick { .. }).then(Instant::now));
             }
             _ => {}
         }
@@ -342,7 +351,7 @@ impl Rustgram {
         }
         // Telegram Desktop goes from tab to tab there and never leaves it.
         if self.searching(cx) || self.chat_list.focused || !self.recent_chats().is_empty() {
-            return None;
+            return self.search_tab_beside(!right).map(|_| Goal::Found { next: !right });
         }
         if !right
             && let Some(chat) = self.row_under(at)
@@ -398,8 +407,106 @@ impl Rustgram {
             Goal::Back => drop(self.profile_back()),
             Goal::Shut => self.drawer = false,
             Goal::Leaf { next } => drop(self.leaf(if next { 1 } else { -1 }, cx)),
+            Goal::Tab { next } => self.panel_tab_beside(next, cx),
+            Goal::Found { next } => {
+                if let Some(tab) = self.search_tab_beside(next) {
+                    self.search_to(tab, window, cx);
+                }
+            }
+            Goal::Reply { message, .. } => self.swipe_reply(message, window, cx),
+            Goal::Leave => self.go_back(window, cx),
         }
         cx.notify();
+    }
+
+    /// Which message of the open chat a swipe over it answers: `init` of
+    /// setupSwipeReplyAndBack.
+    fn swipe_message(&self, at: Point<Pixels>) -> Option<Goal> {
+        let spots = self.bar.shown.spots.borrow();
+        let (row, _) = spots.iter().find(|(_, spot)| spot.contains(&at))?;
+        let Some(Row::Message { message, .. }) = self.rows.get(*row) else { return None };
+        let own = message.service.is_none() && message.id > 0 && message.way == Way::Sent;
+        let may = own && self.chosen.ids.is_empty() && (self.can_write() || !self.is_kept(message.id));
+        let part = self.part_at(at).unwrap_or(message.id);
+        may.then_some(Goal::Reply { row: message.id, message: part })
+    }
+
+    /// The answer has what is selected of the message as its quote.
+    fn swipe_reply(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected else { return };
+        let Some(message) = self.message(chat, id).cloned() else { return };
+        if !self.can_write() {
+            return self.passing_answer(message, window, cx);
+        }
+        let picked = self.selecting.borrow().picked_range((chat, id), &message.text);
+        match picked.and_then(|range| Quoted::new(&message, range)) {
+            Some(quoted) => {
+                self.start_quote(message, quoted, window, cx);
+                self.selecting.borrow_mut().clear();
+            }
+            None => self.start_reply(message, window, cx),
+        }
+    }
+
+    /// The message that is pushed aside, and how far
+    pub fn swiped_message(&self) -> Option<(i64, f32)> {
+        let shown = self.chat_list.swipe.shown?;
+        let Goal::Reply { row, .. } = shown.goal else { return None };
+        Some((row, travel(shown.ratio(), shown.goal.threshold())))
+    }
+
+    /// The arrow beside the message that is pushed aside: paintSwipeReplyIcon.
+    /// `wide` tells that the chat has all its messages at the left.
+    pub fn swipe_sign(&self, wide: bool, scale: f32) -> Option<impl IntoElement + Styled> {
+        // historyFastShareSize, historySwipeIconSkip, kShiftRatio, kMaxHeightRatio
+        const SIZE: f32 = 31.;
+        const SKIP: f32 = 80.;
+        const SHIFT: f32 = 1.5;
+        const TALL: f32 = 3.5;
+        let (id, by) = self.swiped_message()?;
+        let shown = self.chat_list.swipe.shown?;
+        let (ratio, reach) = (shown.ratio(), shown.reach());
+        let out = self.message(self.selected?, id)?.out && !wide;
+        let bounce = if reach > 0.25 { 0.5 - reach } else { reach }.clamp(0., 1.);
+        let grown = 1. + bounce;
+        let bodies = self.bar.shown.bodies.clone();
+        let place = move |area: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            let body = bodies.borrow().get(&id).copied()?;
+            // The bubble has been pushed already, and the arrow goes with it.
+            let edge = if out { area.right() - px(by) } else { body.right() };
+            let share = if body.size.height < px(SIZE * TALL) { SIZE } else { 0. };
+            let come = (SIZE * SHIFT * ratio).min(by) + SKIP * ratio.min(1.) * if out { 1. } else { 0.7 };
+            let left = edge + px(SKIP + share - come);
+            let middle = point(left + px(SIZE / 2.), body.center().y);
+            let side = 24. * grown;
+            let sign = icon("fast_reply", c("msgServiceFg"), scale).size(px(side)).opacity(ratio.min(1.));
+            let mut sign = sign.into_any_element();
+            let room = gpui::size(px(side), px(side)).map(gpui::AvailableSpace::Definite);
+            sign.prepaint_as_root(middle - point(px(side / 2.), px(side / 2.)), room, window, cx);
+            Some((middle, sign))
+        };
+        Some(canvas(place, move |_, found, window, cx| {
+            let Some((middle, mut sign)) = found else { return };
+            let middle = (middle.x.as_f32(), middle.y.as_f32());
+            let ratio = ratio.min(1.);
+            let night = c("windowBg").l < 0.5;
+            let bg = backdrop::service_bg();
+            let line = if night { c("msgServiceFg").opacity(0.3) } else { bg };
+            anim::paint_disc(middle, SIZE / 2. * grown, bg.opacity(ratio * bg.a), window);
+            // An arc from the top, as long as the swipe has come
+            let arc = |radius: f32| -> Vec<(f32, f32)> {
+                let turn = |step| TAU * (ratio * step as f32 / 64. - 0.25);
+                (0..=64).map(turn).map(|at| (middle.0 + radius * at.cos(), middle.1 + radius * at.sin())).collect()
+            };
+            // kStrokeWidth and kWaveWidth
+            let (radius, stroke) = (SIZE / 2. - 2., 2. - bounce / 0.25);
+            anim::paint_line(&arc(radius * grown), stroke * grown, line.opacity(ratio * line.a), window);
+            if reach > 0. {
+                let wave = arc((radius + reach * reach * 10.) * grown);
+                anim::paint_line(&wave, stroke * grown, line.opacity((ratio - reach).max(0.) * line.a), window);
+            }
+            sign.paint(window, cx);
+        }))
     }
 
     /// The search is left with all that was typed and found.
@@ -522,7 +629,10 @@ impl Rustgram {
         // `find` needs the whole state, so the swipe is taken out for a moment.
         let mut swipe = std::mem::take(&mut self.chat_list.swipe);
         let stops = swipe.feed(delta, Instant::now(), |right| match place.1 {
-            Some(ways) => ways[right as usize],
+            Some(ways) => match ways[right as usize] {
+                Some(Goal::Reply { .. }) => self.swipe_message(at),
+                way => way,
+            },
             None => self.swipe_goal(right, at, cx),
         });
         let (aside, at_top) = (swipe.aside == Some(true), swipe.at_top);
@@ -693,17 +803,20 @@ impl Rustgram {
         let (ratio, reach) = (shown.ratio().min(1.), shown.reach());
         // It comes from the right for the next folder or picture, and shows to
         // the right for the main menu.
-        let mirrored = matches!(shown.goal, Goal::Folder { next: true, .. } | Goal::Leaf { next: true });
-        let colors = match shown.goal {
-            Goal::Leaf { .. } => ("mediaviewControlBg", "mediaviewControlFg"),
-            _ => ("historyForwardChooseBg", "historyForwardChooseFg"),
+        let mirrored = matches!(
+            shown.goal,
+            Goal::Folder { next: true, .. } | Goal::Leaf { next: true } | Goal::Tab { next: true } | Goal::Found { next: true }
+        );
+        let (bg, fg) = match shown.goal {
+            Goal::Leaf { .. } => (c("mediaviewControlBg"), c("mediaviewControlFg")),
+            Goal::Leave => (backdrop::service_bg(), c("msgServiceFg")),
+            _ => (c("historyForwardChooseBg"), c("historyForwardChooseFg")),
         };
         let turned = shown.goal == Goal::Menu;
         let left = arrow_left(ratio, width, mirrored);
         let arrow = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let (bg, fg) = (c(colors.0), c(colors.1));
                 let size_ratio = ARROW / 100.;
                 // kBouncePart: it grows by a quarter and comes back.
                 let bounce = if reach > 0.25 { 0.5 - reach } else { reach }.clamp(0., 1.);

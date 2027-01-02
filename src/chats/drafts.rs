@@ -193,7 +193,7 @@ impl Rustgram {
         self.drafts.restored == text
     }
 
-    fn restore_reply(&mut self, reply: i64, cx: &mut Context<Self>) {
+    pub fn restore_reply(&mut self, reply: i64, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
         let known = self.chat(id).and_then(|chat| chat.messages.iter().find(|m| m.id == reply));
         if let Some(message) = known {
@@ -212,7 +212,6 @@ impl Rustgram {
                 this.drafts.reply = 0;
                 if let Ok(Found::Message(message)) = found
                     && this.reply_to.is_none()
-                    && this.editing.is_none()
                 {
                     this.reply_to = Some(crate::telegram::td::convert(&message, &this.chats, &this.people));
                     cx.notify();

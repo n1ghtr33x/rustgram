@@ -50,7 +50,7 @@ impl Rustgram {
         }) {
             return;
         }
-        let reply_to = self.reply_to.take();
+        let reply_to = self.take_reply();
         if self.td.is_some() {
             self.post_sticker(id, sticker, reply_to.map(|m| m.id), cx);
         } else {
@@ -110,6 +110,8 @@ impl Rustgram {
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
         if self.story.is_some() {
+            // Nobody pays for an answer to a story, nor does the next photo cost it.
+            self.stars.price = 0;
             return self.story_files(photos, (as_files, veil), caption, cx);
         }
         let Some(id) = self.selected.filter(|_| !photos.is_empty()) else { return };
@@ -157,10 +159,18 @@ impl Rustgram {
         if self.can_write() {
             self.cancel_edit(cx);
             self.reply_to = Some(message);
+            // Nor does the answer of the draft come later in its place.
+            self.drafts.reply = 0;
             self.quoted = None;
+            self.passing_away_take();
             window.focus(&self.composer.focus_handle(cx), cx);
             cx.notify();
         }
+    }
+
+    /// What is answered by something that is sent now. Under an edit it waits on.
+    pub fn take_reply(&mut self) -> Option<Message> {
+        self.reply_to.take_if(|_| self.editing.is_none())
     }
 
     pub fn start_edit(
@@ -171,7 +181,6 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         self.cancel_edit(cx);
-        self.reply_to = None;
         self.draft = self.composer.read(cx).written();
         self.composer.update(cx, |input, cx| input.put(text, cx));
         self.editing = Some(message);
@@ -252,6 +261,7 @@ impl Rustgram {
             let letter = self.composed(text, reply_to.map(|message| message.id));
             self.send_letter(id, letter, cx);
         } else {
+            let reply_to = reply_to.or_else(|| self.passing_away_take().map(|(_, message)| message));
             for part in self.letter(text).words() {
                 self.add_demo_message(id, part, None, None, reply_to.clone());
             }
@@ -284,9 +294,13 @@ pub fn reply_bar(
         false => &message.sender,
     };
     let words = veiled_text(&message.covered(), own);
-    field_bar(name, title, words, picture, scale, cx, |this, cx| {
-        this.cancel_edit(cx);
-        this.reply_to = None;
+    field_bar(name, title, words, picture, scale, cx, move |this, cx| {
+        // What is answered waits under the bar of what is edited.
+        if editing {
+            this.cancel_edit(cx);
+        } else if this.reply_to.take().is_none() {
+            this.passing_away_take();
+        }
         cx.notify();
     })
 }

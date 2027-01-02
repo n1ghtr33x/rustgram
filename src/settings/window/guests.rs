@@ -185,9 +185,10 @@ impl Rustgram {
             .flex()
             .items_center()
             .gap(px(14.))
-            .child(slider(
+            .child(slider_of(
                 "writers-price",
                 at,
+                all.len() - 1,
                 cx.listener(move |this, (part, done): &(f32, bool), _, cx| {
                     let stars = all[(part * last).round() as usize];
                     this.set_writers(Writers::Paying(stars), *done, cx)

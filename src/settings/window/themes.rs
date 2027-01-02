@@ -40,19 +40,12 @@ fn accent_custom(colors: &[u32]) -> Stateful<Div> {
     accent_button("accent-custom").children((0..7).map(dot))
 }
 
-/// What both have: the size, the hand, and the keys as `ui::key_stop` gives
-/// them, with a look of the focus that leaves the colour.
+/// What both have: the size, the hand, and the keys, with a look of the focus
+/// that leaves the colour.
 fn accent_button(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .relative()
-        .size(px(CIRCLE))
-        .rounded_full()
-        .cursor_pointer()
-        .tab_index(0)
-        .focus_visible(|s| s.opacity(0.6))
-        .on_any_mouse_down(|_, window, _| window.prevent_default())
+    let button = div().id(id).flex_none().relative().size(px(CIRCLE)).rounded_full().cursor_pointer();
+    crate::ui::key_stop(button, "windowBgOver")
+        .focus_visible(|s| s.opacity(0.6).text_bg(gpui::transparent_black()))
 }
 
 /// defaultRadio as CloudListCheck paints it over a tile: a ring of 20 with a
@@ -94,8 +87,8 @@ impl Rustgram {
             let [back, sent, received, radio] = themes.preview(theme).map(|color| Hsla::from(rgb(color)));
             // settingsThemeBubbleSize, settingsThemeBubbleRadius
             let bubble = |color: Hsla| div().absolute().w(px(40.)).h(px(14.)).rounded(px(2.)).bg(color);
-            div()
-                .id(theme.name())
+            let tile = div().id(theme.name()).rounded(px(6.));
+            crate::ui::key_stop(tile, "windowBgOver")
                 .flex_1()
                 .min_w_0()
                 .max_w(px(80.)) // settingsThemePreviewSize

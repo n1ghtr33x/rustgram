@@ -117,7 +117,7 @@ impl Rustgram {
                     add(sound, Box::new(move |this, _, cx| this.set_muted(id, false, cx)));
                 } else if id != self.me {
                     let sound = entry("found-mute", "menu_mute", "own_mute_notifications");
-                    items.push(sound.on_click(cx.listener(move |this, _, _, cx| this.mute_open((id, None), at, cx))));
+                    items.push(self.mute_item(sound, (id, None), at, scale, cx));
                 }
                 if !archived {
                     let folders = entry("found-folder", "menu_add_to_folder", "own_folders");

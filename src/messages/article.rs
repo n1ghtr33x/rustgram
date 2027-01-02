@@ -4,7 +4,9 @@
 use crate::kit::lang::t;
 use crate::{
     kit::icons::icon,
+    kit::input::{InputEvent, TextInput},
     app::layout::is_single,
+    search::finder::parts,
     telegram::model::{self, Media},
     messages::previews::{of_photo, of_video},
     messages::rich::Link,
@@ -12,7 +14,7 @@ use crate::{
     ui::Rustgram,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, MouseButton,
+    AnyElement, ClickEvent, Context, Div, Entity, Focusable, FontStyle, FontWeight, Global, HighlightStyle, InteractiveText, MouseButton,
     ObjectFit, ScrollHandle, Stateful, StrikethroughStyle, StyledText, UnderlineStyle, Window, div, img,
     prelude::*, px,
 };
@@ -25,6 +27,11 @@ use tdlib_rs::{
 /// How wide the text may be to stay readable
 const WIDTH: f32 = 680.;
 const SIDE: f32 = 28.;
+/// So many numbers belong to the words of one block.
+const BLOCK: usize = 100_000;
+/// kZoomStep, and kMinIvZoom with kMaxIvZoom
+const STEP: i32 = 10;
+const ZOOMS: (i32, i32) = (25, 400);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Marks {
@@ -313,12 +320,68 @@ pub struct Article {
     blocks: Option<Vec<Block>>,
     open: HashSet<usize>,
     scroll: ScrollHandle,
+    find: Option<Find>,
+}
+
+/// The search on the page: Iv::SearchController
+struct Find {
+    field: Entity<TextInput>,
+    /// The words of the page that have it, by the number that they are drawn
+    /// with, and where in them
+    found: Vec<(usize, Range<usize>)>,
+    at: usize,
+}
+
+/// How large the articles are drawn, in percent: Settings::ivZoom
+/// ponytail: it is forgotten with the program, `layout.txt` does not keep it.
+struct Zoom(i32);
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl Global for Zoom {}
+
+/// The words of a block, with the number that they are drawn with
+fn words_in(at: usize, piece: &Piece) -> Vec<(usize, &str)> {
+    let id = at * BLOCK;
+    match piece {
+        Piece::Text(_, words) | Piece::Details(_, words) => vec![(id, words.text.as_str())],
+        Piece::Table(rows) => {
+            let rows = rows.iter().enumerate();
+            let cells = rows.flat_map(|(y, row)| row.iter().enumerate().map(move |(x, cell)| (y, x, &cell.0)));
+            cells.map(|(y, x, words)| (id + y * 100 + x + 1, words.text.as_str())).collect()
+        }
+        Piece::Picture(..) | Piece::Rule | Piece::Card(..) => Vec::new(),
+    }
 }
 
 impl Article {
     fn new(url: String) -> Self {
         let (blocks, open, scroll) = (None, HashSet::new(), ScrollHandle::new());
-        Self { url, blocks, open, scroll }
+        Self { url, blocks, open, scroll, find: None }
+    }
+
+    /// SearchController::ScanSearchEntries
+    fn look_for(&self, query: &str) -> Vec<(usize, Range<usize>)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let words = self.blocks.iter().flatten().enumerate().flat_map(|(at, block)| words_in(at, &block.piece));
+        words.flat_map(|(id, text)| parts(text, query).into_iter().map(move |part| (id, part))).collect()
+    }
+
+    /// Opens what hides the match that is shown and brings it into sight.
+    fn show_match(&mut self) {
+        let Some(find) = &self.find else { return };
+        let Some(at) = find.found.get(find.at).map(|(id, _)| id / BLOCK) else { return };
+        let blocks = self.blocks.as_deref().unwrap_or_default();
+        self.open.extend(blocks[at].within.iter().copied());
+        let seen = |block: &Block| block.within.iter().all(|number| self.open.contains(number));
+        // ponytail: the whole block comes into sight and not the line in it.
+        self.scroll.scroll_to_item(blocks[..at].iter().filter(|block| seen(block)).count());
     }
 }
 
@@ -366,11 +429,81 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Ctrl+F on the page, and again to put it away: SearchController::toggle
+    pub fn article_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.article_found_shut(window, cx) || self.articles.is_empty() {
+            return;
+        }
+        let field = cx.new(|cx| TextInput::new(t("lng_dlg_filter"), cx));
+        cx.subscribe(&field, |this, field, event, cx| {
+            match event {
+                InputEvent::Changed => {
+                    let Some(article) = this.articles.last_mut() else { return };
+                    let found = article.look_for(field.read(cx).text());
+                    let Some(find) = &mut article.find else { return };
+                    (find.found, find.at) = (found, 0);
+                    article.show_match();
+                    cx.notify();
+                }
+                // Enter alone is a key of the window: `article_key`.
+                InputEvent::Submitted => this.article_step(true, cx),
+                _ => {}
+            }
+        })
+        .detach();
+        window.focus(&field.focus_handle(cx), cx);
+        if let Some(article) = self.articles.last_mut() {
+            article.find = Some(Find { field, found: Vec::new(), at: 0 });
+        }
+        cx.notify();
+    }
+
+    /// Whether there was a search to put away.
+    pub fn article_found_shut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let shut = self.articles.last_mut().is_some_and(|article| article.find.take().is_some());
+        if shut {
+            window.focus(&self.root_focus, cx);
+            cx.notify();
+        }
+        shut
+    }
+
+    /// The next match or the one before, round and round.
+    fn article_step(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(article) = self.articles.last_mut() else { return };
+        let Some(find) = article.find.as_mut().filter(|find| !find.found.is_empty()) else { return };
+        let count = find.found.len();
+        find.at = (find.at + if back { count - 1 } else { 1 }) % count;
+        article.show_match();
+        cx.notify();
+    }
+
+    /// Makes the page a step larger or smaller, or as it was: ivSetZoom
+    pub fn article_zoom(&mut self, larger: Option<bool>, cx: &mut Context<Self>) {
+        let zoom = cx.default_global::<Zoom>();
+        zoom.0 = match larger {
+            Some(larger) => (zoom.0 + if larger { STEP } else { -STEP }).clamp(ZOOMS.0, ZOOMS.1),
+            None => 100,
+        };
+        cx.notify();
+    }
+
+    /// Enter in the search, and the keys that scroll the page
+    pub fn article_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(article) = self.articles.last() else { return false };
+        let finds = article.find.as_ref().is_some_and(|find| find.field.focus_handle(cx).is_focused(window));
+        if key == "enter" && finds {
+            self.article_step(false, cx);
+            return true;
+        }
+        !shift && crate::kit::scroll::scroll_this(key, &article.scroll, window)
+    }
+
     /// Back to the article before, or to the chats.
     pub fn leave_article(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.articles.pop();
         if self.articles.is_empty() {
-            window.focus(&gpui::Focusable::focus_handle(&self.composer, cx), cx);
+            window.focus(&self.composer.focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -394,7 +527,18 @@ impl Rustgram {
         let links = words.links.iter().map(|(range, ..)| {
             (range.clone(), HighlightStyle { color: Some(link), ..Default::default() })
         });
-        let runs: Vec<_> = gpui::combine_highlights(marks.collect::<Vec<_>>(), links.collect::<Vec<_>>()).collect();
+        let runs = gpui::combine_highlights(marks.collect::<Vec<_>>(), links.collect::<Vec<_>>());
+        let find = self.articles.last().and_then(|article| article.find.as_ref());
+        let found = find.iter().flat_map(|find| find.found.iter().enumerate().map(|(at, found)| (at == find.at, found)));
+        let found = found.filter(|(_, (of, _))| *of == id).map(|(now, (_, part))| {
+            let (ground, letters) = match now {
+                true => ("searchedTextCurrentMatchBg", "searchedTextCurrentMatchFg"),
+                false => ("searchedTextMatchBg", "searchedTextMatchFg"),
+            };
+            let look = HighlightStyle { background_color: Some(c(ground)), color: Some(c(letters)), ..Default::default() };
+            (part.clone(), look)
+        });
+        let runs: Vec<_> = gpui::combine_highlights(runs.collect::<Vec<_>>(), found.collect::<Vec<_>>()).collect();
         let text = StyledText::new(words.text.clone()).with_highlights(runs);
         let ranges: Vec<_> = words.links.iter().map(|(range, ..)| range.clone()).collect();
         let links = words.links.clone();
@@ -417,6 +561,8 @@ impl Rustgram {
 
     fn piece(&self, id: usize, article: &Article, piece: &Piece, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let dim = c("windowSubTextFg");
+        let zoom = cx.default_global::<Zoom>().0 as f32 / 100.;
+        let px = |size: f32| gpui::px(size * zoom);
         match piece {
             Piece::Text(look, words) => {
                 let text = self.words(id, words, cx);
@@ -533,7 +679,7 @@ impl Rustgram {
                     .cursor_pointer()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(div().w(px(12.)).flex_none().text_color(c("windowActiveTextFg")).child(sign))
-                    .child(div().flex_1().min_w_0().child(words.text.clone()))
+                    .child(div().flex_1().min_w_0().child(self.words(id, words, cx)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(article) = this.articles.last_mut()
                             && !article.open.remove(&number)
@@ -588,22 +734,24 @@ impl Rustgram {
                 .hover(|s| s.bg(c("windowBgOver")))
                 .child(icon(name, c("menuIconFg"), scale))
         };
+        let percent = cx.default_global::<Zoom>().0;
+        let zoomed = |size: f32| px(size * percent as f32 / 100.);
         let mut pieces = Vec::new();
         for (at, block) in article.blocks.iter().flatten().enumerate() {
             if !block.within.iter().all(|number| article.open.contains(number)) {
                 continue;
             }
-            let piece = self.piece(at * 100_000, article, &block.piece, scale, cx);
+            let piece = self.piece(at * BLOCK, article, &block.piece, scale, cx);
             let label = block.label.clone();
             pieces.push(
                 div()
                     .relative()
                     .flex_none()
-                    .pl(px(block.depth as f32 * 26.))
+                    .pl(zoomed(block.depth as f32 * 26.))
                     .children(label.map(|label| {
                         div()
                             .absolute()
-                            .left(px(block.depth as f32 * 26. - 22.))
+                            .left(zoomed(block.depth as f32 * 26. - 22.))
                             .top_0()
                             .text_color(c("windowSubTextFg"))
                             .child(label)
@@ -611,6 +759,43 @@ impl Rustgram {
                     .child(piece),
             );
         }
+        // Iv::SearchBar
+        let search = article.find.as_ref().map(|find| {
+            let count = find.found.len();
+            let step = |id: &'static str, name: &'static str, back: bool| {
+                button(id, name)
+                    .when(count == 0, |el| el.opacity(0.35))
+                    .on_click(cx.listener(move |this, _, _, cx| this.article_step(back, cx)))
+            };
+            div()
+                .flex_none()
+                .h(px(48.)) // ivSearchBarHeight
+                .pl(px(12.))
+                .pr(px(8.))
+                .flex()
+                .items_center()
+                .border_b_1()
+                .border_color(c("shadowFg"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(35.))
+                        .rounded(px(17.5))
+                        .bg(c("filterInputInactiveBg"))
+                        .px(px(17.))
+                        .pt(px(8.))
+                        .child(find.field.clone()),
+                )
+                .when(count > 0, |el| {
+                    el.child(div().flex_none().px(px(10.)).child(format!("{} / {count}", find.at + 1)))
+                })
+                .child(step("article-older", "history_up_arrow", true))
+                .child(step("article-newer", "history_down_arrow", false))
+                .child(button("article-shut", "box_button_close").on_click(cx.listener(|this, _, window, cx| {
+                    this.article_found_shut(window, cx);
+                })))
+        });
         let loading = article.blocks.is_none();
         let site = article.url.split("://").last().and_then(|rest| rest.split('/').next());
         let site = site.unwrap_or_default().trim_start_matches("www.").to_string();
@@ -618,7 +803,7 @@ impl Rustgram {
         let panel = div()
             .map(|el| match whole {
                 true => el.size_full(),
-                false => el.w_full().max_w(px(WIDTH)).h_full().rounded(px(8.)),
+                false => el.w_full().max_w(zoomed(WIDTH)).h_full().rounded(px(8.)),
             })
             .flex()
             .flex_col()
@@ -649,6 +834,18 @@ impl Rustgram {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(site),
                     )
+                    .when(percent != 100, |el| {
+                        el.child(
+                            div()
+                                .id("article-zoom")
+                                .flex_none()
+                                .px(px(6.))
+                                .cursor_pointer()
+                                .text_color(c("windowSubTextFg"))
+                                .child(format!("{percent}%"))
+                                .on_click(cx.listener(|this, _, _, cx| this.article_zoom(None, cx))),
+                        )
+                    })
                     .child(
                         div()
                             .id("article-browser")
@@ -663,6 +860,7 @@ impl Rustgram {
                             })),
                     ),
             )
+            .children(search)
             .child(
                 div()
                     .id(("article", self.articles.len()))
@@ -670,19 +868,19 @@ impl Rustgram {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&article.scroll)
-                    .px(px(SIDE))
-                    .py(px(22.))
+                    .px(zoomed(SIDE))
+                    .py(zoomed(22.))
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
-                    .text_size(px(15.))
-                    .line_height(px(23.))
+                    .gap(zoomed(14.))
+                    .text_size(zoomed(15.))
+                    .line_height(zoomed(23.))
                     .text_color(c("windowFg"))
                     .when(loading, |el| {
                         el.child(div().text_color(c("windowSubTextFg")).child(t("lng_community_chat_loading")))
                     })
                     .children(pieces)
-                    .child(crate::kit::scroll::bar(&article.scroll)),
+                    .child(crate::kit::scroll::bar(&article.scroll).auto()),
             );
         Some(
             div()
@@ -816,5 +1014,24 @@ mod tests {
         assert!(reader.open.is_empty());
         let article = Article { blocks: Some(reader.blocks), ..Article::new(String::new()) };
         assert_eq!(article.pictures().map(|media| media.full).collect::<Vec<_>>(), [1, 5]);
+    }
+
+    #[test]
+    fn a_word_is_found_everywhere_on_the_page() {
+        let mut reader = Reader::default();
+        reader.all(&demo(), "https://example.com");
+        let mut article = Article::new(String::new());
+        article.blocks = Some(reader.blocks);
+        // In the title, in a table, and in the part that is folded
+        let text = |(id, part): (usize, std::ops::Range<usize>)| {
+            let blocks = article.blocks.as_ref().unwrap();
+            let words = super::words_in(id / super::BLOCK, &blocks[id / super::BLOCK].piece);
+            let (_, text) = words.into_iter().find(|(own, _)| *own == id).unwrap();
+            text[part].to_string()
+        };
+        let found: Vec<_> = article.look_for("rust").into_iter().map(text).collect();
+        assert!(found.len() > 1 && found.iter().all(|word| word == "Rust"), "{found:?}");
+        assert_eq!([article.look_for("ПАМЯТЬ").len(), article.look_for("раскрыть").len()], [1, 1]);
+        assert!(article.look_for("").is_empty());
     }
 }

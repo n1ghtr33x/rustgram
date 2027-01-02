@@ -1,6 +1,7 @@
 //! The panel with emoji and stickers above the composer.
 
 use crate::{
+    chats::swipe::Goal,
     kit::anim,
     kit::emoji,
     kit::icons::icon,
@@ -40,7 +41,7 @@ pub const EMOJI_COLUMNS: usize = 8; // desiredSize 37
 pub const EMOJI_HEIGHT: f32 = 36.; // desiredSize - verticalSizeSub
 const STICKER_COLUMNS: usize = 5; // stickerPanWidthMin 64
 
-const CATEGORIES: [(&str, &str); 8] = [
+pub const CATEGORIES: [(&str, &str); 8] = [
     ("emoji_emoji_recent", "lng_recent_stickers"),
     ("emoji_emoji_smile", "lng_emoji_category1"),
     ("emoji_emoji_nature", "lng_emoji_category2"),
@@ -632,6 +633,39 @@ impl Rustgram {
         self.panel.menu.take().is_some() || self.panel.skins.take().is_some()
     }
 
+    fn panel_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.panel.tab = tab;
+        self.panel.strip = Strip::default();
+        // The same words are looked for in the other tab, which may have
+        // other moods.
+        self.panel.moods.forget();
+        self.panel.query.clear();
+        self.show_all();
+        self.find_in_panel(cx);
+    }
+
+    /// The tab after the one that is shown, or before it, while there are any
+    fn panel_beside(&self, next: bool) -> Option<Tab> {
+        match (self.panel.tab, next) {
+            (Tab::Emoji, true) | (Tab::Gifs, false) => Some(Tab::Stickers),
+            (Tab::Stickers, true) => Some(Tab::Gifs),
+            (Tab::Stickers, false) => Some(Tab::Emoji),
+            _ => None,
+        }
+    }
+
+    pub fn panel_tab_beside(&mut self, next: bool, cx: &mut Context<Self>) {
+        if let Some(tab) = self.panel_beside(next) {
+            self.panel_tab(tab, cx);
+        }
+    }
+
+    /// reinstallSwipe: over the lists and not over the strips with sets
+    fn panel_swipes(&self, width: f32, cx: &Context<Self>) -> Div {
+        let goal = |next: bool| self.panel_beside(next).map(|_| Goal::Tab { next });
+        self.swipe_ways("panel", [goal(true), goal(false)], width, cx)
+    }
+
     /// The tabs, the field and the lists: TabbedSelector
     fn panel_inside(&self, width: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let panel = &self.panel;
@@ -664,16 +698,7 @@ impl Rustgram {
                             .h(px(3.)),
                     ),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.panel.tab = tab;
-                    this.panel.strip = Strip::default();
-                    // The same words are looked for in the other tab, which
-                    // may have other moods.
-                    this.panel.moods.forget();
-                    this.panel.query.clear();
-                    this.show_all();
-                    this.find_in_panel(cx);
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.panel_tab(tab, cx)))
         };
         let view = cx.weak_entity();
         let body = match panel.tab {
@@ -806,7 +831,7 @@ impl Rustgram {
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().pl(px(14.)).pr(px(11.)).child(body))
+            .child(div().relative().flex_1().min_h_0().pl(px(14.)).pr(px(11.)).child(body).child(self.panel_swipes(width, cx)))
             .children(categories)
             .children(footer);
         let tabs = [

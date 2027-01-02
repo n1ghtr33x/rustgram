@@ -266,6 +266,10 @@ impl Rustgram {
     pub fn open_linked(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_menu = None;
         if let Some(linked) = self.linked_to(chat) {
+            // With Ctrl in a window of its own: AddViewChannel
+            if window.modifiers().control && self.chat(linked).is_some() {
+                return self.room_ask_chat(linked, window, cx);
+            }
             self.section_forward();
             self.open_far(linked, window, cx);
         }
@@ -674,11 +678,21 @@ impl Rustgram {
                         this.open_public(link.chat_username, None, window, cx)
                     });
                 }
-                // The strip under its head offers to join.
+                // With a hash the user may speak there; the box asks first.
                 Ok(InternalLinkType::VideoChat(link)) => {
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.open_public(link.chat_username, None, window, cx)
-                    });
+                    let name = link.chat_username.clone();
+                    let _ = this.update_in(cx, |this, window, cx| this.open_public(name, None, window, cx));
+                    let found = functions::search_public_chat(link.chat_username, client).await;
+                    let Ok(enums::Chat::Chat(chat)) = found else { return };
+                    // The chat comes first, and then what is known of its video chat.
+                    for _ in 0..100 {
+                        let known = this.update(cx, |this, _| this.room_of(chat.id).is_some());
+                        if known.unwrap_or(true) {
+                            break;
+                        }
+                        cx.background_executor().timer(Duration::from_millis(50)).await;
+                    }
+                    let _ = this.update(cx, |this, cx| this.room_by_link(chat.id, link.invite_hash, cx));
                 }
                 Ok(InternalLinkType::GroupCall(link)) => {
                     let link = types::InputGroupCallLink { link: link.invite_link };

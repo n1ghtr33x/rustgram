@@ -162,6 +162,8 @@ pub struct Layout {
     /// What Windows calls the chosen devices; otherwise its own choice is used
     pub microphone: Option<String>,
     pub speaker: Option<String>,
+    /// The devices of calls, and the key that is held to speak in them
+    pub calls: crate::calls::Own,
     pub camera: Option<String>,
     /// What the list of the devices calls this one, if the user has named it
     pub device: Option<String>,
@@ -454,7 +456,7 @@ impl Layout {
                     let numbers = value.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0).min(100));
                     layout.loud.iter_mut().zip(numbers).for_each(|(to, from)| *to = from);
                 }
-                (name, value) if layout.place.read(name, value) => {}
+                (name, value) if layout.place.read(name, value) || layout.calls.read(name, value) => {}
                 ("language", code) if code != "ru" => layout.language = code.into(),
                 ("microphone", id) if !id.is_empty() => layout.microphone = Some(id.into()),
                 ("speaker", id) if !id.is_empty() => layout.speaker = Some(id.into()),
@@ -589,6 +591,7 @@ impl Layout {
         };
         let devices = device("microphone", &self.microphone)
             + &device("speaker", &self.speaker)
+            + &self.calls.text()
             + &device("camera", &self.camera)
             + &device("device_name", &self.device);
         let size = self.text.map(|size| format!("text_size = {size}\n")).unwrap_or_default();
@@ -994,6 +997,12 @@ mod tests {
         let microphone = Some("{0.0.1.00000000}.{e2ab-9}".to_string());
         let device = Some("Ноутбук = мой".into());
         let layout = Layout { speaker: microphone.clone(), microphone, device, ..Layout::default() };
+        assert_eq!(Layout::parse(&layout.text()), layout);
+        let mut layout = Layout { speaker: Some("the rest".into()), ..Layout::default() };
+        for (name, value) in [("call_devices", "own"), ("call_speaker", "{0}.{b 1}"), ("talk_key", "1 250 17 119")] {
+            assert!(layout.calls.read(name, value));
+        }
+        assert_ne!(layout.calls, Default::default());
         assert_eq!(Layout::parse(&layout.text()), layout);
         let layout = Layout { text: Some(16), no_films: true, ..Layout::default() };
         assert_eq!(Layout::parse(&layout.text()), layout);

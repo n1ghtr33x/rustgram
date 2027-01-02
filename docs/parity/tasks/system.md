@@ -1,6 +1,6 @@
 # Задача «Windows, окна и остатки настроек» (04-calls-system разделы «Уведомления», «Трей», «Окна», «Windows», «Прокси»; 05-settings)
 
-Тебе отданы: src/app/** (кроме login.rs, entry.rs, phone.rs, lock.rs, rooms.rs: там только вставки строкой, крупное патчем), src/settings/** (кроме страницы «Звук и камера»: она у задачи calls2), src/kit/theme/**; Cargo.toml только ради новых `features` уже стоящего `windows`; assets/lang/own.*.strings; строки данных в src/ui/demo.rs; строка поля в src/ui/mod.rs. Остальное чужое: такую правку делай отдельным коммитом.
+Тебе отданы: src/app/** (кроме login.rs, entry.rs, phone.rs, lock.rs, rooms.rs: там только вставки строкой, крупное патчем), src/settings/** (страница «Звук и камера» уже сделана вместе со звонками), src/kit/theme/**; Cargo.toml только ради новых `features` уже стоящего `windows`; assets/lang/own.*.strings; строки данных в src/ui/demo.rs; строка поля в src/ui/mod.rs. Остальное чужое: такую правку делай отдельным коммитом.
 
 Числа в скобках — строки `docs/parity/04-calls-system.md`, с «05:» — `05-settings.md` (в БАЗЕ проверь название, номера могли сдвинуться).
 

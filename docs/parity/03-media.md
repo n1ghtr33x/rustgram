@@ -23,13 +23,13 @@
 | Удалить из просмотра | media/view/media_view_overlay_widget.cpp:3834 | media/viewer_menu.rs:333 | есть | – | – | повседневное |
 | «Показать все фото/файлы» (переход в общие медиа) | media/view/media_view_overlay_widget.cpp:3896 | media/viewer_menu.rs:349; people/media.rs:280 | есть | – | – | редкое |
 | «Показать в папке» из просмотра | media/view/media_view_overlay_widget.cpp:3803 | media/viewer_menu.rs:319 | есть | – | – | редкое |
-| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | media/viewer_more.rs:252; messages/forward.rs:320 | есть | – | – | редкое |
+| Поделиться видео с отметкой времени | media/view/media_view_overlay_widget.cpp:3670 | media/viewer_more.rs:252; messages/forward.rs:323 | есть | – | – | редкое |
 | Стикеры, прикреплённые к фото | media/view/media_view_overlay_widget.cpp:4027 | media/viewer_more.rs:276, :317 | есть | – | – | редкое |
 | Создать стикер из открытого фото | media/view/media_view_overlay_widget.cpp:2456, boxes/sticker_creator_box.cpp:912 | media/viewer_more.rs:464; stickers/sticker_maker.rs:130 | частично | стикер делается из всей картинки: нет редактора перед созданием с обрезкой по форме и рисованием (эталон: boxes/sticker_creator_box.cpp:173, :932) | M | редкое |
 | Подпись под медиа | media/view/media_view_overlay_widget.cpp:4484, :7701 | media/viewer.rs:1707; media/viewer_more.rs:104 | есть | – | – | повседневное |
 | Имя отправителя и дата внизу; клик по ним | media/view/media_view_overlay_widget.cpp:1865, :1881, :4466 | media/viewer.rs:1815, :1836, :1850 | есть | – | – | вид |
 | Полоса миниатюр альбома | media/view/media_view_group_thumbs.cpp:40, media/view/media_view_overlay_widget.cpp:4634 | media/viewer_thumbs.rs:76, :137, :154 | есть | – | – | вид |
-| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | media/viewer_more.rs:356, :410, :452, :423; messages/about.rs:551 | есть | – | – | повседневное |
+| Просмотр фото профиля с листанием | media/view/media_view_overlay_widget.cpp:4284 | media/viewer_more.rs:356, :410, :452, :423; messages/about.rs:573 | есть | – | – | повседневное |
 | Фото из превью ссылки и Instant View в просмотре | media/view/media_view_overlay_widget.cpp:4343, :4416 | media/viewer_more.rs:203, :216; messages/previews.rs:44 | частично | видео из альбома за ссылкой не листаются (linkPreviewAlbumMediaVideo, api.tl:3930), они открываются вместе со страницей | S | редкое |
 | Картинка, отправленная файлом, открывается в просмотре | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:353; media/viewer_more.rs:222; media/viewer_list.rs:55; media/playback.rs:61 | есть | – | – | повседневное |
 | GIF во весь экран | media/view/media_view_overlay_widget.cpp:5058 | media/viewer.rs:269, :423, :1078; media/playback.rs:551 | есть | – | – | редкое |
@@ -61,7 +61,7 @@
 | Потоковое воспроизведение (играет во время загрузки) | media/streaming/media_streaming_loader_mtproto.cpp:24, media/streaming/media_streaming_reader.cpp:29, media/streaming/media_streaming_player.cpp:85 | media/stream.rs:202, :302; media/player.rs:375 | есть | – | – | повседневное |
 | Набор форматов видео и звука | media/streaming/media_streaming_file.cpp (свой ffmpeg) | media/player.rs:1, media/video.rs:41 | частично | играет только то, что умеет Media Foundation в Windows; свой декодер не встроен | L | повседневное |
 | Системная панель мультимедиа Windows (SMTC) | media/system_media_controls_manager.cpp:278, media/view/media_view_overlay_widget.cpp:6517 | media/system_media.rs:73, :121, :153 | есть | – | – | редкое |
-| Реклама в видео | media/view/media_view_playback_sponsored.cpp:8 | media/viewer_ads.rs:131, :262; messages/about.rs:558 | есть | – | – | редкое |
+| Реклама в видео | media/view/media_view_playback_sponsored.cpp:8 | media/viewer_ads.rs:131, :262; messages/about.rs:580 | есть | – | – | редкое |
 | Настройка аппаратного декодирования | settings/sections/settings_advanced.cpp:956 | – | не применимо | декодирует Media Foundation, выбор делает система | – | редкое |
 
 ## Воспроизведение в ленте чата
@@ -135,7 +135,7 @@
 | Рисование кистью, выбор цвета и толщины | editor/editor_paint.cpp:141, editor/color_picker.cpp:33 | editor/paint.rs:231, :287, :341, :481; editor/scene.rs:356 | есть | – | – | повседневное |
 | Фигуры и стрелки | editor/photo_editor_controls.cpp:1184 | editor/things.rs:130, :189, :436; editor/draw.rs:218 | есть | – | – | редкое |
 | Текст на фото: шрифты, стили, выравнивание | editor/scene/scene_item_text.cpp:497, :881 | editor/typing.rs:71, :314; editor/words.rs:122, :153; editor/things.rs:359, :415 | есть | – | – | редкое |
-| Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:377, :345, :485 | частично | движущийся стикер ложится на фото одним кадром (эталон: editor/scene/scene_item_sticker.cpp:24) | S | редкое |
+| Стикеры и эмодзи на фото | editor/controllers/stickers_panel_controller.cpp:107, editor/scene/scene_item_sticker.cpp:24 | editor/stickers.rs:366, :334, :474 | частично | движущийся стикер ложится на фото одним кадром (эталон: editor/scene/scene_item_sticker.cpp:24) | S | редкое |
 | Отмена и повтор действий | editor/controllers/undo_controller.cpp:15, editor/photo_editor_controls.cpp:911 | editor/scene.rs:167, :229, :237; editor/paint.rs:309 | есть | – | – | редкое |
 | Улучшение фото (Enhance) | editor/editor_enhance.cpp:37 | editor/enhance.rs:38; editor/mod.rs:234, :583 (только у фото для истории, как в эталоне) | есть | – | – | редкое |
 | Видео: обрезка по времени, качество, без звука, в GIF | editor/video/video_editor.cpp:203, editor/editor_trim_timeline.cpp:29, editor/editor_audio_menu.cpp:37, editor/editor_gif.cpp:21 | editor/film.rs:134, :407, :481; media/recode.rs:76; media/attach.rs:465 | частично | нет обрезки кадра, поворота и отражения (editor/video/video_editor.cpp:554-569) и увеличения полосы времени (editor/editor_trim_timeline.cpp:535); у обложки берётся середина картинки, без редактора (boxes/send_files_box.cpp:1840); видео готовится по «Готово» в редакторе, а не в сообщении | M | редкое |
@@ -150,13 +150,13 @@
 | Сетка фото и видео, клик открывает просмотр с листанием | overview/overview_layout.cpp:404 | people/media.rs:486, :601 | есть | – | – | повседневное |
 | Подгрузка при прокрутке | info/media/info_media_list_widget.cpp:180 | people/media.rs:190, :561 | есть | – | – | вид |
 | Заголовки месяцев | info/media/info_media_list_section.cpp:27 | people/media.rs:79, :486 | есть | – | – | вид |
-| Масштаб сетки | info/media/info_media_grid_zoom.cpp:8 | people/media.rs:426, :861 | частично | плитки встают на новые места сразу, а в эталоне проступают за 200 мс (info/media/info_media_grid_zoom.cpp:24, :173) | S | редкое |
+| Масштаб сетки | info/media/info_media_grid_zoom.cpp:8 | people/media.rs:438, :873 | частично | плитки встают на новые места сразу, а в эталоне проступают за 200 мс (info/media/info_media_grid_zoom.cpp:24, :173) | S | редкое |
 | Поиск внутри раздела | info/media/info_media_widget.cpp:104 | people/media.rs:114, :244 | есть | – | – | повседневное |
 | Выделение нескольких, переслать и удалить | info/media/info_media_list_widget.cpp:598, :1660, :1669 | people/media.rs:275, :319, :331, :428 | есть | – | – | повседневное |
 | Меню элемента: в чат, переслать, показать в папке, отменить загрузку | info/media/info_media_list_widget.cpp:1464, :1555, :1583, :1609 | people/media.rs:346 | есть | – | – | повседневное |
 | Строки файлов, музыки, голосовых: загрузка и воспроизведение | overview/overview_layout.cpp:1047, :1439 | people/media.rs:780, 875 | есть | – | – | повседневное |
 | Ссылки: заголовок страницы и миниатюра | overview/overview_layout.cpp:2096 | people/media.rs:93, :660 | есть | – | – | вид |
-| Отдельно голосовые и отдельно кружки | info/media/info_media_voice_filter.cpp:23 | people/media.rs:89, :448 | есть | – | – | редкое |
+| Отдельно голосовые и отдельно кружки | info/media/info_media_voice_filter.cpp:23 | people/media.rs:89, :460 | есть | – | – | редкое |
 | GIF в сетке играют | overview/overview_layout.cpp:2658 | people/media.rs:601 | есть | – | – | вид |
 | Пустой раздел | info/media/info_media_empty_widget.cpp:36 | people/media.rs:133 | есть | – | – | вид |
 

@@ -164,10 +164,7 @@ impl Rustgram {
             Act::Call => self.open_call(user, cx),
             Act::Discuss | Act::Channel => self.open_linked(peer, window, cx),
             Act::Manage => self.ask_manage(peer, manage::Page::Main, window, cx),
-            Act::VideoChat | Act::LiveStream if self.chat(peer).is_some_and(|chat| chat.room != 0) => {
-                self.join_room(peer, cx)
-            }
-            Act::VideoChat | Act::LiveStream => self.ask(Dialog::StartRoom { chat: peer }, window, cx),
+            Act::VideoChat | Act::LiveStream => self.press_room_button(peer, window, cx),
             Act::Report => self.report(peer, Vec::new(), 0, String::new(), String::new(), window, cx),
             Act::Leave => self.ask(Dialog::Leave { chat: peer }, window, cx),
         }

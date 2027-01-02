@@ -4,6 +4,7 @@ use crate::{
     bots::webapp::{From, Launch},
     kit::{emoji, icons::icon, lang::t, scroll, theme::c},
     media::{playback::Action, viewer::Shot},
+    messages::quotes::Replied,
     telegram::model::{Card, CardKind, ChatKind, Media, MediaKind, Message, StickerItem, duration, file_size, transferred},
     telegram::td,
     ui::{Rustgram, avatar},
@@ -16,7 +17,7 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 use tdlib_rs::{
     enums::{
         self, InlineQueryResult as Answer, InlineQueryResults, InlineQueryResultsButtonType,
-        InputMessageReplyTo, UserType,
+        UserType,
     },
     functions,
     types::{self, TargetChatTypes},
@@ -428,8 +429,7 @@ impl Rustgram {
         let bot = self.inline.bots.get(&name).cloned().flatten().map_or(0, |(bot, _)| bot);
         let topic = self.topic(chat);
         let options = self.how_for(chat).options();
-        let reply = self.reply_to.take();
-        let (answered, quoted) = (reply.as_ref().map(|message| message.id), self.quoted.clone());
+        let reply = self.take_reply();
         self.close_inline();
         self.composer.update(cx, |field, cx| field.take(cx));
         cx.notify();
@@ -446,13 +446,8 @@ impl Rustgram {
             recent.retain(|other| *other != bot);
             recent.insert(0, bot);
         }
-        let reply = reply.map(|message| {
-            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                message_id: message.id,
-                quote: self.take_quote(message.id),
-                checklist_task_id: 0,
-            })
-        });
+        let replied = self.replied(chat, reply.map(|message| message.id));
+        let reply = replied.as_ref().map(Replied::write);
         let root = crate::telegram::requests::thread_of(&topic);
         cx.spawn(async move |this, cx| {
             let sent = functions::send_inline_query_result_message(
@@ -460,7 +455,7 @@ impl Rustgram {
             );
             if let Err(error) = sent.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.answer_back(chat, root, answered, quoted, cx);
+                    this.answer_back(chat, root, replied, cx);
                     this.tell_not_sent(chat, &error, cx)
                 });
             }

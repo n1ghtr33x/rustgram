@@ -11,7 +11,7 @@ mod menu;
 #[path = "input_replaces.rs"]
 pub mod replaces;
 #[path = "input_words.rs"]
-mod words;
+pub mod words;
 
 use crate::{
     kit::anim, kit::emoji, kit::spelling::{self, Spelled}, messages::format,
@@ -646,6 +646,11 @@ impl TextInput {
         Point::default()
     }
 
+    /// Where a place of the text is in the window
+    pub fn spot(&self, offset: usize) -> Option<Point<Pixels>> {
+        Some(self.bounds?.origin + self.position(offset))
+    }
+
     /// Where the cursor is drawn.
     fn caret(&self) -> Point<Pixels> {
         let at = self.position(self.cursor());
@@ -736,11 +741,8 @@ impl TextInput {
         if !self.body.selected.is_empty() || !self.body.entities.iter().any(around) {
             return false;
         }
-        let at = if up { 0 } else { self.body.content.len() };
-        self.edit(at..at, &"\n".to_string().into(), Step::Alone, cx);
-        if up {
-            self.move_to(0, cx);
-        }
+        self.body.step_out(up);
+        self.changed(cx);
         true
     }
 
@@ -862,7 +864,8 @@ impl TextInput {
     }
 
     fn newline(&mut self, cx: &mut Context<Self>) {
-        self.edit(self.body.selected.clone(), &"\n".to_string().into(), Step::Alone, cx);
+        self.body.newline();
+        self.changed(cx);
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {

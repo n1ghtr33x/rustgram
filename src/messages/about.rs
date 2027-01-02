@@ -7,7 +7,7 @@ use crate::{
     kit::emoji,
     kit::field::field,
     kit::input::TextInput,
-    telegram::model::{Card, CardKind, Message},
+    telegram::{model::{Card, CardKind, Message}, td::CHANNELS},
     kit::theme::c,
     ui::{Menu, Rustgram, avatar, menu_item},
 };
@@ -24,6 +24,18 @@ use tdlib_rs::{
 };
 
 const HIDDEN: &str = "own_telegram_does_not_show";
+
+/// The link of a message that says no username: exportDirectMessageLink with
+/// forceNonPublicLink. The thread is that of a topic, which has a number of
+/// its own, or that of the comments below a message.
+fn private_link(chat: i64, message: i64, thread: Option<(i64, Option<i32>)>) -> String {
+    let (channel, post) = (CHANNELS - chat, message >> 20);
+    match thread {
+        None => format!("https://t.me/c/{channel}/{post}"),
+        Some((_, Some(topic))) => format!("https://t.me/c/{channel}/{topic}/{post}"),
+        Some((root, None)) => format!("https://t.me/c/{channel}/{post}?thread={}", root >> 20),
+    }
+}
 
 /// How many people are asked for at once
 const PAGE: i32 = 50;
@@ -113,9 +125,9 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     if menu.may_link {
         let words = t("lng_context_copy_message_link");
         let item = menu_item("message-link", "menu_link", words, scale);
-        items.push(item.on_click(cx.listener(move |this, _, _, cx| {
+        items.push(item.on_click(cx.listener(move |this, _, window, cx| {
             this.menu = None;
-            this.copy_message_link(id, cx);
+            this.copy_message_link(id, window.modifiers().control, cx);
         })));
     }
     if menu.may_embed {
@@ -237,8 +249,15 @@ impl Rustgram {
         .detach();
     }
 
-    fn copy_message_link(&mut self, message: i64, cx: &mut Context<Self>) {
+    /// With `private` it is the link that only the members can open: a public
+    /// chat has both.
+    fn copy_message_link(&mut self, message: i64, private: bool, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
+        if private && chat < CHANNELS {
+            let thread = self.thread.as_ref().filter(|thread| !thread.saved && !thread.direct);
+            self.copy_text(private_link(chat, message, thread.map(|t| (t.root, t.topic))), cx);
+            return self.notify_user(t("own_the_link_is_copied").into(), cx);
+        }
         self.copy_link_of(chat, message, self.thread.is_some(), cx)
     }
 
@@ -256,6 +275,9 @@ impl Rustgram {
                     if !found.is_public {
                         let text = t("own_the_link_is_copied");
                         this.notify_user(text.into(), cx);
+                    } else {
+                        let words = ["lng_channel_public_link_copied", "lng_public_post_private_hint_ctrl"].map(t);
+                        this.notify_user(words.join("\n"), cx);
                     }
                 }
                 Err(error) => {
@@ -696,4 +718,17 @@ pub fn demo_favorite(message: &Message) -> Option<(i32, bool)> {
     let media = message.media.as_ref()?;
     (media.kind == crate::telegram::model::MediaKind::Sticker && message.service.is_none())
         .then_some((media.file, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_for_members_names_the_thread() {
+        let (chat, message) = (CHANNELS - 1234, 77 << 20);
+        assert_eq!(private_link(chat, message, None), "https://t.me/c/1234/77");
+        assert_eq!(private_link(chat, message, Some((5, Some(5)))), "https://t.me/c/1234/5/77");
+        assert_eq!(private_link(chat, message, Some((9 << 20, None))), "https://t.me/c/1234/77?thread=9");
+    }
 }

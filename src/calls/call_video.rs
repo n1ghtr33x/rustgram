@@ -91,7 +91,7 @@ impl Picture {
     }
 
     /// Every second point of it
-    fn half(&self) -> Self {
+    pub fn half(&self) -> Self {
         let (w, h) = (self.width as usize, self.height as usize);
         let (width, height) = (w / 2, h / 2);
         let (bright, colours) = self.data.split_at(w * h);
@@ -218,7 +218,7 @@ impl Outlet {
     }
 
     /// A film among others is only sent as large as it can be seen.
-    pub fn put_frame(&self, name: &str, frame: &ntgcalls::Frame, among: bool) {
+    pub fn put_frame(&self, name: &str, frame: &ntgcalls::Frame, among: usize) {
         let about = &frame.frame_data;
         let (width, height) = (about.width as u32, about.height as u32);
         if width == 0 || height == 0 || frame.data.len() != length(width, height) {
@@ -231,8 +231,17 @@ impl Outlet {
             VideoRotation270 => 270,
             _ => 0,
         };
-        let picture = Picture { width, height, turn, data: frame.data.clone() };
-        self.put(name, if among && width.max(height) > 640 { picture.half() } else { picture });
+        // The more films there are, the less of each is seen.
+        let most = match among {
+            0 | 1 => u32::MAX,
+            2..=4 => 640,
+            _ => 320,
+        };
+        let mut picture = Picture { width, height, turn, data: frame.data.clone() };
+        while picture.width.max(picture.height) > most {
+            picture = picture.half();
+        }
+        self.put(name, picture);
     }
 }
 
@@ -445,6 +454,23 @@ fn screen_picture(area: &RECT, small: &mut Option<Canvas>) -> Result<Picture> {
         draw_cursor(to, area, w as f32 / size.0.max(1) as f32);
     }
     Ok(to.picture())
+}
+
+/// One small picture of a screen or a window, for the list to choose from
+pub fn still(source: &str) -> Option<Picture> {
+    let (mut whole, mut small) = (None, None);
+    let mut picture = match handle(source) {
+        Some(window) => window_picture(window, &mut whole, &mut small).ok()??,
+        None => {
+            let name = source.strip_prefix(SCREENS)?;
+            let (_, area) = screens().into_iter().find(|(own, _)| own == name)?;
+            screen_picture(&area, &mut small).ok()?
+        }
+    };
+    while picture.width.max(picture.height) > 640 {
+        picture = picture.half();
+    }
+    Some(picture)
 }
 
 /// Windows leaves the cursor out of copies.

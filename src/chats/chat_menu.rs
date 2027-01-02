@@ -171,10 +171,7 @@ impl Rustgram {
             } else {
                 let look = if self.mute_silent((id, None)) { "menu_silent" } else { "menu_mute" };
                 let words = t("own_mute_notifications");
-                items.push(
-                    menu_item("chat-mute", look, words, scale)
-                        .on_click(cx.listener(move |this, _, _, cx| this.mute_open((id, None), at, cx))),
-                );
+                items.push(self.mute_item(menu_item("chat-mute", look, words, scale), (id, None), at, scale, cx));
             }
         }
         if self.linked_to(id).is_some() {
@@ -225,7 +222,10 @@ impl Rustgram {
                 _ => t("lng_menu_start_group_call"),
             };
             items.push(menu_item("chat-room", "menu_video_chat", label, scale).on_click(cx.listener(
-                move |this, _, window, cx| this.ask(Dialog::StartRoom { chat: id }, window, cx),
+                move |this, _, window, cx| {
+                    this.chat_menu = None;
+                    this.press_room_button(id, window, cx)
+                },
             )));
         }
         if self.may_look(id) {

@@ -381,6 +381,18 @@ impl Rustgram {
         cx.notify();
     }
 
+    /// Ctrl+F in a section. Returns whether it has a search.
+    pub fn media_find_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(profile) = self.profile.as_ref().filter(|profile| profile.section.is_some_and(Section::is_searched)) else {
+            return false;
+        };
+        match &profile.media.find {
+            Some(find) => window.focus(&find.focus_handle(cx), cx),
+            None => self.media_find(window, cx),
+        }
+        true
+    }
+
     fn media_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let find = cx.new(|cx| TextInput::new(t("lng_participant_filter"), cx));
         cx.subscribe(&find, |this, find, _: &crate::kit::input::InputEvent, cx| {

@@ -301,6 +301,7 @@ pub struct Rustgram {
     pub devices: Option<crate::calls::call::Devices>,
     /// Screens and windows that can be shown in a call
     pub shareable: [Vec<(String, String)>; 2],
+    pub calling: crate::calls::Extra,
     pub web_app: Option<crate::bots::webapp::Web>,
     /// The page for a card or for confirming a payment
     pub web_card: Option<crate::bots::webapp::Web>,
@@ -474,8 +475,8 @@ pub struct Rustgram {
     /// Whether the pictures are sent covered
     pub veil: bool,
     pub caption: Entity<TextInput>,
-    /// A short message at the bottom of the window, with its number.
-    notice: Option<(String, u64)>,
+    /// The last short message, its number and when it was first drawn
+    notice: Option<(String, u64, std::cell::Cell<Option<Instant>>)>,
     pub composer: Entity<TextInput>,
     pub search: Entity<TextInput>,
     pub layout: Layout,
@@ -613,6 +614,7 @@ impl Rustgram {
             rooms: HashMap::new(),
             devices: None,
             shareable: Default::default(),
+            calling: Default::default(),
             web_app: None,
             web_card: None,
             web_pending: None,
@@ -941,8 +943,8 @@ impl Rustgram {
     /// Shows a message for a moment: the toast of `frame.rs` times itself.
     pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
         // Every message has its own number, so each is shown from its start.
-        let number = self.notice.as_ref().map_or(0, |(_, n)| n + 1);
-        self.notice = Some((text, number));
+        let number = self.notice.as_ref().map_or(0, |(_, n, _)| n + 1);
+        self.notice = Some((text, number, Default::default()));
         cx.notify();
     }
 

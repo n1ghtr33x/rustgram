@@ -6,7 +6,7 @@ use crate::{
     kit::lang::{tf, tn},
     settings::{
         account::Step,
-        window::{Glyph, choice, danger, gap, head, note, note_link, plain_row, row, slider, switch_of, toggle},
+        window::{Glyph, choice, danger, gap, head, note, note_link, plain_row, row, slider_of, switch_of, toggle},
     },
     media::viewer::full_date,
 };
@@ -385,7 +385,7 @@ impl Rustgram {
                     cx.notify();
                 },
             ));
-            let line = slider("boosts-line", (manage.boosts - 1) as f32 / 4., cx.listener(|this, (part, _): &(f32, bool), _, cx| {
+            let line = slider_of("boosts-line", (manage.boosts - 1) as f32 / 4., 4, cx.listener(|this, (part, _): &(f32, bool), _, cx| {
                 if let Some(manage) = this.manage() {
                     manage.boosts = 1 + (part * 4.).round() as i32;
                 }
@@ -433,7 +433,7 @@ impl Rustgram {
             };
             mark.child(div().flex_none().child(short(*delay)))
         });
-        let line = slider("slow-line", now as f32 / most as f32, cx.listener(move |this, (part, _): &(f32, bool), _, cx| {
+        let line = slider_of("slow-line", now as f32 / most as f32, most, cx.listener(move |this, (part, _): &(f32, bool), _, cx| {
             if let Some(manage) = this.manage() {
                 manage.slow = SLOW[((part * most as f32).round() as usize).min(most)];
             }

@@ -658,7 +658,15 @@ impl Rustgram {
         }
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
         let Some(file) = gif.motion else { return };
-        let reply_to = self.reply_to.take();
+        let again = (gif.clone(), caption.clone());
+        if !self.star_may_send(&[id], 1, cx, move |this, _, cx| {
+            if this.selected == Some(id) {
+                this.send_gif_with(&again.0, again.1.clone(), cx);
+            }
+        }) {
+            return;
+        }
+        let reply_to = self.take_reply();
         if self.td.is_none() {
             self.add_demo_message(id, caption, Some(gif.clone()), None, reply_to);
         } else {

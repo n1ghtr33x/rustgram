@@ -252,6 +252,18 @@ impl Rustgram {
         }
     }
 
+    /// Ctrl+C and Ctrl+V in the list: ProxiesBox::keyPressEvent. Returns
+    /// whether the list is what the user sees.
+    pub fn proxies_key(&mut self, paste: bool, cx: &mut Context<Self>) -> bool {
+        let listed = matches!(&self.dialog, Some(Dialog::Proxies(proxies)) if proxies.edit.is_none());
+        match paste {
+            _ if !listed => {}
+            true => self.proxy_from_clipboard(cx),
+            false => self.proxy_share(None, cx),
+        }
+        listed
+    }
+
     /// The links to one proxy, or to all that have links, one under another
     fn proxy_share(&mut self, only: Option<i32>, cx: &mut Context<Self>) {
         let client = self.client();

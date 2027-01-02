@@ -8,6 +8,7 @@ use crate::{
         Card, CardKind, Message, StickerItem,
     },
     media::record::{Kind, Recording, SIDE},
+    messages::quotes::Replied,
     telegram::requests,
     ui::Rustgram,
 };
@@ -16,8 +17,7 @@ use crate::telegram::written::{Written, markdown};
 use gpui::{Context};
 use tdlib_rs::{
     enums::{
-        ChatAction, InputFile, InputMessageContent,
-        InputMessageReplyTo, MessageContent,
+        ChatAction, InputFile, InputMessageContent, MessageContent,
     },
     functions, types,
 };
@@ -58,9 +58,7 @@ impl Rustgram {
             clear_draft: false,
         });
         // The quote that is chosen in the open chat is not a part of this answer.
-        let quoted = self.quoted.take();
-        self.post_to(chat, topic, vec![content], reply_to, true, cx);
-        self.quoted = quoted;
+        self.post_to(chat, topic, vec![content], reply_to.map(|id| Replied::Here(id, None)), true, cx);
     }
 
     pub fn post_sticker(
@@ -142,8 +140,8 @@ impl Rustgram {
         marks: bool,
         cx: &mut Context<Self>,
     ) {
-        let topic = self.topic(chat);
-        self.post_to(chat, topic, contents, reply_to, marks, cx);
+        let (topic, replied) = (self.topic(chat), self.replied(chat, reply_to));
+        self.post_to(chat, topic, contents, replied, marks, cx);
     }
 
     pub fn post_to(
@@ -151,7 +149,7 @@ impl Rustgram {
         chat: i64,
         topic: Option<tdlib_rs::enums::MessageTopic>,
         mut contents: Vec<InputMessageContent>,
-        reply_to: Option<i64>,
+        replied: Option<Replied>,
         marks: bool,
         cx: &mut Context<Self>,
     ) {
@@ -164,14 +162,14 @@ impl Rustgram {
             // The topic is made with what is sent first.
             self.topic_first(cx, move |this, cx| {
                 let topic = this.topic(chat);
-                this.post_to(chat, topic, contents, reply_to, marks, cx)
+                this.post_to(chat, topic, contents, replied, marks, cx)
             });
             return;
         }
-        let again = (topic.clone(), contents.clone());
+        let again = (topic.clone(), contents.clone(), replied.clone());
         let again = move |this: &mut Self, _: &mut gpui::Window, cx: &mut Context<Self>| {
-            let (topic, contents) = again.clone();
-            this.post_to(chat, topic, contents, reply_to, marks, cx);
+            let (topic, contents, replied) = again.clone();
+            this.post_to(chat, topic, contents, replied, marks, cx);
         };
         if !self.star_may_send(&[chat], contents.len(), cx, again) {
             return;
@@ -183,15 +181,7 @@ impl Rustgram {
             // The set of the sticker goes to the top, if it is installed.
             options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
         }
-        let quoted = self.quoted.clone();
-        let answered = reply_to;
-        let reply_to = reply_to.map(|message_id| {
-            InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                message_id,
-                quote: self.take_quote(message_id),
-                checklist_task_id: 0,
-            })
-        });
+        let reply_to = replied.as_ref().map(Replied::write);
         let root = requests::thread_of(&topic);
         let written = match &contents[..] {
             [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
@@ -229,9 +219,10 @@ impl Rustgram {
             if let Err(error) = result {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(text) = written {
+                        let answered = replied.as_ref().and_then(Replied::here);
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
-                    this.answer_back(chat, root, answered, quoted, cx);
+                    this.answer_back(chat, root, replied, cx);
                     this.tell_not_sent(chat, &error, cx)
                 });
             }
@@ -392,7 +383,7 @@ impl Rustgram {
         chat: i64,
         recording: Recording,
         topic: Option<tdlib_rs::enums::MessageTopic>,
-        reply_to: Option<i64>,
+        replied: Option<Replied>,
         once: bool,
         cx: &mut Context<Self>,
     ) {
@@ -425,6 +416,6 @@ impl Rustgram {
                 })
             }
         };
-        self.post_to(chat, topic, vec![content], reply_to, false, cx);
+        self.post_to(chat, topic, vec![content], replied, false, cx);
     }
 }

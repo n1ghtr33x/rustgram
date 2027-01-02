@@ -11,7 +11,7 @@ use crate::{
     media::record_bar::Face,
     messages::interact::{self},
     app::layout::is_single,
-    chats::tabs::Place,
+    chats::{swipe::Goal, tabs::Place},
     telegram::model::{
         ALL, ChatKind,
     },
@@ -587,9 +587,15 @@ impl Rustgram {
                 .children(self.wall_layer(id, &self.layout))
                 .child(
                 div().relative().size_full().child(guide).child({
-                    let spots = self.bar.shown.spots.clone();
+                    let (spots, swiped) = (self.bar.shown.spots.clone(), self.swiped_message());
                     list(self.list.clone(), move |ix, window, _| {
-                        spotted(ix, history_row(ix, &rows, &row_cx, &more, (width, barred), window), &spots)
+                        let row = history_row(ix, &rows, &row_cx, &more, (width, barred), window);
+                        let own = |id: i64| matches!(rows.get(ix), Some(Row::Message { message, .. }) if message.id == id);
+                        let row = match swiped.filter(|(id, _)| own(*id)) {
+                            Some((_, by)) => div().relative().left(px(-by)).child(row).into_any_element(),
+                            None => row,
+                        };
+                        spotted(ix, row, &spots)
                     })
                     .size_full()
                 })
@@ -602,9 +608,15 @@ impl Rustgram {
                 .child(self.side_layer(cx))
                 .child(self.corner_layer(cx))
                 .child(self.dates_layer(cx))
-                .children(barred.then(|| self.topics_layer(scale, cx))),
+                .children(barred.then(|| self.topics_layer(scale, cx)))
+                .children(self.swipe_sign(wide, scale).map(|sign| sign.absolute().inset_0()))
+                .children((!covered).then(|| {
+                    // The message under the fingers is found by the swipe.
+                    let ways = [Some(Goal::Reply { row: 0, message: 0 }), Some(Goal::Leave)];
+                    self.swipe_ways("chat", ways, 0., cx)
+                })),
                 )
-                .child(crate::kit::scroll::list_bar(&self.list).history().moved(cx.listener(|this, _, _, cx| {
+                .child(crate::kit::scroll::list_bar(&self.list).history().auto().moved(cx.listener(|this, _, _, cx| {
                     this.on_scroll(this.list.logical_scroll_top().item_ix, cx)
                 })))
                 .children(self.render_greeting(scale, cx))
@@ -640,6 +652,7 @@ impl Rustgram {
                 .as_ref()
                 .or(answered.as_ref())
                 .or(self.reply_to.as_ref())
+                .or(self.passing_away())
                 .map(|message| {
                     let media = crate::messages::thumb::of(message);
                     let picture = media.and_then(|(media, hidden)| {
