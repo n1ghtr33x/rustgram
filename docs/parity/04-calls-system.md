@@ -248,11 +248,11 @@
 | Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:170 | частично | Нет passport, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
 | Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
 | Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
-| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | app/home.rs:17; telegram/td/mod.rs:73; app/restart.rs; app/tray.rs:134; app/taskbar.rs; kit/scale.rs:62 | есть | – | – | редкое |
+| Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | app/home.rs:25, 66; telegram/td/mod.rs:73; app/restart.rs; app/tray.rs:134, 153; app/taskbar.rs; kit/scale.rs:62 | есть | – | – | редкое |
 | Отправка файлов через «Отправить» в Проводнике | platform/win/specific_win.cpp:834; settings/sections/settings_advanced.cpp:808 | app/tray.rs:549, :888; app/outside.rs:59 | есть | – | – | редкое |
 | Файлы в аргументах запуска открывают окно отправки | mainwindow.cpp:801; core/application.cpp:1319 | app/outside.rs:59, :107; main.rs:73 | есть | – | – | редкое |
 | Перетаскивание файлов из Проводника в окно | history/history_widget.cpp:739 | messages/dropping.rs:47, 72, 90, ui/frame.rs:325 | есть | – | – | вид |
-| Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | app/carry_out.rs:54, 74, 125; chats/carry.rs (messages_leave, file_outside, words_leave); messages/rich.rs | есть | – | – | повседневное |
+| Перетаскивание фото и файлов из чата в Проводник | window/main_window.cpp:1309; history/history_inner_widget.cpp:2508 | app/carry_out.rs:82, 107, 155; chats/carry.rs (messages_leave, file_outside, words_leave); messages/rich.rs | есть | – | – | повседневное |
 | Автообновление программы | core/update_checker.cpp:2050; core/update_checker.cpp:2378; settings/sections/settings_advanced.cpp:1178 | settings/window/main_page.rs:213 | не применимо | У Rustgram нет места выпуска, откуда брать обновления; где его завести, решает пользователь. Новая версия ставится через install.ps1 | – | повседневное |
 | «Проверить обновления», бета-версии, кнопка «Обновить» в списке чатов | settings/sections/settings_advanced.cpp:1230; settings/sections/settings_advanced.cpp:1222; dialogs/dialogs_widget.cpp:2677 | – | не применимо | Зависит от автообновления: выпускать пока некуда | – | редкое |
 | Тёмный системный заголовок окна | platform/win/main_window_win.cpp:685 | ui/frame.rs:374 | не применимо | Системного заголовка у главного окна нет, он рисуется самой программой; у окна мини-приложений тёмный заголовок есть (bots/webview.rs:181) | – | вид |
@@ -264,7 +264,7 @@
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:364; app/files.rs:51 | частично | Вместо своего списка программ сразу открывается окно выбора Windows, в эталоне это запасной путь | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
-| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:42, 68, 117, 131; app/tray.rs:706; main.rs; kit/boxes.rs:1057 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
+| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:74, 100, 149, 163; app/tray.rs:742; main.rs; kit/boxes.rs:1058 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
 
 ## Прокси и соединение
 
@@ -278,10 +278,10 @@
 | Вернуть только что удалённый | boxes/connection_box.cpp:1235 | settings/proxies.rs:86, 406, 582 | есть | – | – | редкое |
 | Поделиться прокси: ссылка, QR, весь список | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:262; boxes/connection_box.cpp:1493 | settings/proxies.rs:255; settings/proxies.rs:274 | есть | – | – | редкое |
 | Добавить прокси из буфера обмена | boxes/connection_box.cpp:1328 | settings/proxies.rs:290 | есть | – | – | редкое |
-| Системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:78, 114, 158 | есть | – | – | редкое |
-| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:181 | есть | – | – | редкое |
+| Системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:89, 148, 254 | есть | – | – | редкое |
+| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:416 | есть | – | – | редкое |
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:346 | есть | – | – | редкое |
-| Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967; settings/proxy_ways.rs:210, 229 | есть | – | – | редкое |
+| Ссылка на прокси открывает окно «Подключить» | core/local_url_handlers.cpp:388; core/local_url_handlers.cpp:405; boxes/connection_box.cpp:2510 | telegram/requests.rs:708; kit/boxes.rs:967; settings/proxy_ways.rs:305, 324 | есть | – | – | редкое |
 | Строка «Тип соединения» (какой транспорт используется) | settings/sections/settings_advanced.cpp:124 | – | невозможно | нет в TDLib 1.8.61: TDLib не сообщает транспорт: есть только ConnectionState (api.tl:9025-9037); эталон: mtp().dctransport() (settings/sections/settings_advanced.cpp:119-130) | – | редкое |
 
 ## Код-пароль и автоблокировка

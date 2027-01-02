@@ -249,8 +249,8 @@
 | Прокси: поделиться ссылкой и QR, добавить из буфера, удалить все | boxes/connection_box.cpp:1227; boxes/connection_box.cpp:1328 | settings/proxies.rs:255; settings/proxies.rs:274; settings/proxies.rs:290; settings/proxies.rs:328 | есть | – | – | редкое |
 | Прокси по ссылке tg://proxy и tg://socks | core/local_url_handlers.cpp:1906 | telegram/requests.rs:708; settings/proxies.rs:219 | есть | – | – | редкое |
 | Пробовать IPv6 | boxes/connection_box.cpp:1366 | settings/proxies.rs:346 | есть | – | – | редкое |
-| Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:78, 114, 158 | есть | – | – | редкое |
-| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:181 | есть | – | – | редкое |
+| Использовать системные настройки прокси | boxes/connection_box.cpp:1384 | settings/proxies.rs:248; settings/proxy_ways.rs:89, 148, 254 | есть | – | – | редкое |
+| Автопереключение между прокси | boxes/connection_box.cpp:1398 | settings/proxy_ways.rs:416 | есть | – | – | редкое |
 | Путь сохранения: по умолчанию, временная или своя папка | settings/sections/settings_advanced.cpp:155; boxes/download_path_box.cpp:33 | media/save.rs:158, :252; media/boxes.rs:341; settings/window/storage.rs:116 | есть | – | – | повседневное |
 | Спрашивать путь для каждого файла | settings/sections/settings_advanced.cpp:192 | media/save.rs:258; media/downloads.rs:126; settings/window/storage.rs:122 | есть | – | – | повседневное |
 | Память: размер загруженного и «очистить всё» | settings/sections/settings_local_storage.cpp:1478; settings/sections/settings_local_storage.cpp:1673 | media/cache.rs:446, :521; settings/window/storage.rs:130 | есть | – | – | повседневное |
