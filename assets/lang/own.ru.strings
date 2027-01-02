@@ -1476,7 +1476,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_export_unfinished" = "Экспорт не закончен: его остановили или он прервался, и части данных здесь нет.";
 "own_export_rest" = "То, что успело сохраниться, осталось в папке и помечено как незаконченное.";
 "own_export_broken" = "Экспорт не закончен";
-"own_export_partly" = "Экспорт завершён, но сохранено не всё";
+"own_export_partly" = "Экспорт завершён не полностью";
 "own_export_full" = "На диске закончилось место.";
 "own_export_disk" = "Не удалось записать в папку: {message}";
 "own_export_refused" = "Telegram отказал: {message}";
