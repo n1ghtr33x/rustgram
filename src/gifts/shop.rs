@@ -470,7 +470,7 @@ impl Rustgram {
         };
         let list = div()
             .id("gift-shop")
-            .max_h(px(520.))
+            .max_h(px(crate::ui::list_room(80., 520.)))
             .overflow_y_scroll()
             .pb(px(8.))
             .child(face)

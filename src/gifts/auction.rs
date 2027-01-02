@@ -428,7 +428,7 @@ impl Rustgram {
                 .child(div().px(px(24.)).pt(px(12.)).font_weight(FontWeight::SEMIBOLD).child(round))
                 .child(self.star_table(bill.serial, rows, cx))
         });
-        let list = div().id("gift-won").max_h(px(460.)).overflow_y_scroll().pb(px(12.)).children(parts.collect::<Vec<_>>());
+        let list = div().id("gift-won").max_h(px(crate::ui::list_room(120., 460.))).overflow_y_scroll().pb(px(12.)).children(parts.collect::<Vec<_>>());
         self.star_plain(bill, "", cx)
             .child(title(&count).mt(px(-34.)).mb(px(10.)))
             .child(scroll::scrolled("gift-won-scroll", list, |bar| bar.solid()))

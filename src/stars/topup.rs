@@ -227,7 +227,7 @@ impl Rustgram {
                     .child(centered(emoji::rich(&topup.why.words())))
             }
         };
-        let list = div().id("star-packs").max_h(px(330.)).overflow_y_scroll();
+        let list = div().id("star-packs").max_h(px(crate::ui::list_room(300., 330.))).overflow_y_scroll();
         let list = match (&topup.packs, &topup.failed) {
             (_, Some(failed)) => list.child(centered(failed.clone()).text_color(c("attentionButtonFg")).py(px(20.))),
             (None, _) => {

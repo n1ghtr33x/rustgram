@@ -450,7 +450,7 @@ impl Rustgram {
         };
         let list = div()
             .id("gift-variants")
-            .max_h(px(480.))
+            .max_h(px(crate::ui::list_room(170., 480.)))
             .overflow_y_scroll()
             .px(px(11.))
             .pb(px(12.))

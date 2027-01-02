@@ -226,9 +226,7 @@ fn main() {
         if hidden::on() && !in_tray {
             cx.spawn(async move |cx| {
                 let Ok(window) = opened.await else { return };
-                if let Ok(Some(handle)) = window.update(cx, |_, window, _| hidden::handle(window)) {
-                    hidden::place(handle, size.width.as_f32() as i32, size.height.as_f32() as i32);
-                }
+                app::rooms::hide_away(window, (size.width.as_f32(), size.height.as_f32()), cx);
             })
             .detach();
         } else {

@@ -1248,7 +1248,7 @@ impl Rustgram {
                 ("lng_payments_warning_title", div().child(emoji::rich(&words)), t("lng_continue").into())
             }
         };
-        let body = div().id(name).max_h(px(400.)).overflow_y_scroll().px(px(24.)).child(body);
+        let body = div().id(name).max_h(px(crate::ui::list_room(230., 400.))).overflow_y_scroll().px(px(24.)).child(body);
         let back = !matches!(check.step, Step::Bill);
         self.star_plain(bill, t(name), cx)
             .child(scroll::scrolled((name, 1usize), body, |bar| bar.solid()))

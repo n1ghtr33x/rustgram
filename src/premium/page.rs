@@ -206,7 +206,7 @@ impl Rustgram {
     }
 
     pub fn premium_page_box(&self, bill: &Bill, cx: &mut Context<Self>) -> Div {
-        let list = div().id("premium-page").max_h(px(560.)).overflow_y_scroll().children(self.premium_rows(cx));
+        let list = div().id("premium-page").max_h(px(crate::ui::list_room(100., 560.))).overflow_y_scroll().children(self.premium_rows(cx));
         let sheet = self.star_plain(bill, t("lng_premium_summary_title"), cx);
         sheet.child(crate::kit::scroll::scrolled("premium-page-scroll", list, |bar| bar.solid()))
     }

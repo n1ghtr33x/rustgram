@@ -578,7 +578,7 @@ impl Rustgram {
         let link = (admin && !boosts.link.is_empty())
             .then(|| link_field("boost-link", boosts.link.clone(), cx).mt(px(12.)).mb(px(4.)));
         // boostBoxMaxHeight with the button below it
-        div().child(div().id("boost-levels").max_h(px(430.)).overflow_y_scroll().child(
+        div().child(div().id("boost-levels").max_h(px(crate::ui::list_room(110., 430.))).overflow_y_scroll().child(
             div()
                 .flex()
                 .flex_col()
