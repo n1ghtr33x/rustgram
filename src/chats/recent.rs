@@ -34,7 +34,7 @@ pub struct Recent {
     /// Whether all of those people are shown, and not only one line of them
     all: bool,
     /// Which of them the arrows have come to, and how their line is scrolled
-    at: Option<usize>,
+    pub at: Option<usize>,
     line: ScrollHandle,
     /// Whether the search field is being used
     open: bool,
@@ -84,6 +84,7 @@ fn strolled(key: &str, at: Option<usize>, below: Option<usize>, count: usize, in
         ("up", Some(at)) => at.checked_sub(inrow).map_or(Walk::Out, Walk::To),
         ("down", Some(at)) if at / inrow < last / inrow => Walk::To((at + inrow).min(last)),
         ("down" | "pagedown", Some(_)) => Walk::Down,
+        ("pageup", Some(_)) => Walk::Out,
         _ => return None,
     })
 }
@@ -528,6 +529,8 @@ mod tests {
         assert_eq!(one("down", Some(2), None), Some(Walk::Down));
         assert_eq!(one("up", Some(2), None), Some(Walk::Out));
         assert_eq!(one("up", None, Some(0)), Some(Walk::To(0)));
+        // A page leaves the faces: nobody of them stays chosen.
+        assert_eq!((one("pagedown", Some(2), None), one("pageup", Some(2), None)), (Some(Walk::Down), Some(Walk::Out)));
         // The list has its own keys.
         assert_eq!((one("up", None, Some(1)), one("down", None, Some(0))), (None, None));
         let two = |key, at| strolled(key, at, None, 5, 3);
