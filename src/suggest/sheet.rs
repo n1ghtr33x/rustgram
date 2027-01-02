@@ -1,9 +1,10 @@
 //! The boxes about a suggested post: ChooseSuggestPriceBox, ConfirmApproval
 //! and RequestDeclineComment.
 
-use super::{Price, Terms, time_words, typed_ton};
+use super::{Price, Terms, held::moved, say_sum, time_words, typed_ton};
 use crate::{
     kit::{emoji, field::field, input::TextInput, lang::{t, tf}, theme::c},
+    messages::later::Then,
     settings::window::{head, note},
     stars::{
         GEM, STAR,
@@ -15,6 +16,7 @@ use crate::{
     ui::{Rustgram, avatar, strip_tab},
 };
 use gpui::{ClickEvent, Context, Div, Entity, Window, div, prelude::*, px};
+use std::rc::Rc;
 use tdlib_rs::{enums, functions, types};
 
 /// Where the terms of a box go
@@ -122,11 +124,13 @@ fn question(accept: &Accepting, limits: &super::Limits) -> String {
         (true, at) => {
             let (sum, percent) = price.earned(limits);
             let parts = [("channel", channel.as_str()), ("percent", &percent), ("date", &date)];
-            let told = match at {
-                0 => sum.say("lng_suggest_accept_receive_now_stars", "lng_suggest_accept_receive_now_ton", &parts),
-                _ => sum.say("lng_suggest_accept_receive_stars", "lng_suggest_accept_receive_ton", &parts),
+            let key = match (at, price) {
+                (0, Price::Ton(_)) => "lng_suggest_accept_receive_now_ton",
+                (0, _) => "lng_suggest_accept_receive_now_stars",
+                (_, Price::Ton(_)) => "lng_suggest_accept_receive_ton",
+                _ => "lng_suggest_accept_receive_stars",
             };
-            format!("{told} {}", t("lng_suggest_accept_receive_if"))
+            format!("{} {}", say_sum(key, sum, &parts), t("lng_suggest_accept_receive_if"))
         }
         (false, 0) => price.say("lng_suggest_accept_pay_now_stars", "lng_suggest_accept_pay_now_ton", &[]),
         (false, _) => price.say("lng_suggest_accept_pay_stars", "lng_suggest_accept_pay_ton", &[("date", &date)]),
@@ -186,27 +190,50 @@ impl Rustgram {
         }
     }
 
-    /// ChooseSuggestTimeBox
+    /// Whether the time in a box cannot be had any more. The nearest one
+    /// stands there now, and it takes another press to send that.
+    fn suggest_moved(&mut self, serial: u64, at: i64, cx: &mut Context<Self>) -> bool {
+        let (limits, now) = (self.suggest_limits(), model::now());
+        if limits.keeps(at, now) {
+            return false;
+        }
+        let near = limits.nearest(at, now);
+        self.suggest_time(serial, near);
+        self.star_tell(serial, moved(near), cx);
+        true
+    }
+
+    /// ChooseSuggestTimeBox. `then` only gets a time that Telegram takes: in
+    /// place of another one the box shows the nearest, and waits once more.
+    pub(super) fn suggest_ask_when(&mut self, title: &'static str, at: i64, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let (limits, now) = (self.suggest_limits(), model::now());
+        let first = if at == 0 { now + 86400 } else { limits.nearest(at, now) };
+        let chosen = move |this: &mut Self, at: i64, window: &mut Window, cx: &mut Context<Self>| {
+            let now = model::now();
+            if limits.keeps(at, now) {
+                return then(this, at, window, cx);
+            }
+            this.suggest_ask_when(title, at, then.clone(), window, cx);
+            this.when_about(moved(limits.nearest(at, now)), cx);
+        };
+        self.ask_when_near(title, (first, limits.delay.1), chosen, window, cx);
+    }
+
     fn suggest_ask_time(&mut self, serial: u64, at: i64, title: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let limits = self.suggest_limits();
-        let first = if at == 0 { model::now() + 86400 } else { at.max(model::now() + 3600) };
         let then = move |this: &mut Self, at: i64, _: &mut Window, cx: &mut Context<Self>| {
-            this.suggest_time(serial, limits.soonest(at, model::now()));
+            this.suggest_time(serial, at);
             cx.notify();
         };
-        self.ask_when_near(title, (first, limits.delay.1), then, window, cx);
+        self.suggest_ask_when(title, at, Rc::new(then), window, cx);
     }
 
     /// «Edit Time» of a suggested message: other terms, and only the time of them
     pub fn suggest_ask_moment(&mut self, chat: i64, message: i64, terms: Terms, window: &mut Window, cx: &mut Context<Self>) {
         self.suggest.menu = None;
-        let limits = self.suggest_limits();
-        let first = if terms.at == 0 { model::now() + 86400 } else { terms.at.max(model::now() + 3600) };
         let then = move |this: &mut Self, at: i64, _: &mut Window, cx: &mut Context<Self>| {
-            let at = limits.soonest(at, model::now());
             this.suggest_offer(chat, message, Terms { at, ..terms }, cx);
         };
-        self.ask_when_near(t("lng_suggest_menu_edit_time"), (first, limits.delay.1), then, window, cx);
+        self.suggest_ask_when(t("lng_suggest_menu_edit_time"), terms.at, Rc::new(then), window, cx);
     }
 
     /// Whether the user has what would be paid. If not, it is told or offered
@@ -245,12 +272,15 @@ impl Rustgram {
         if let Some(text) = limits.refuses(price) {
             return self.star_tell(serial, text, cx);
         }
+        if self.suggest_moved(serial, offer.at, cx) {
+            return;
+        }
         let chat = offer.chat;
         // Whoever runs the channel asks for the sum and does not pay it.
         if !self.letters.is_ours(chat) && !self.suggest_afford(serial, chat, price, window, cx) {
             return;
         }
-        let terms = Terms { price, at: limits.soonest(offer.at, model::now()) };
+        let terms = Terms { price, at: offer.at };
         self.star_close(serial, window, cx);
         match offer.goal {
             Goal::Field => {
@@ -265,11 +295,15 @@ impl Rustgram {
     /// SendApproval. What was shown in the box is compared with what the
     /// message says now, and only then is it accepted.
     fn suggest_accept(&mut self, serial: u64, accept: Accepting, window: &mut Window, cx: &mut Context<Self>) {
-        let Accepting { chat, message, terms, .. } = accept;
+        let Accepting { chat, message, terms, at, .. } = accept;
+        if terms.at == 0 && self.suggest_moved(serial, at, cx) {
+            return;
+        }
         if !accept.ours && !self.suggest_afford(serial, chat, terms.price, window, cx) {
             return;
         }
-        let at = if terms.at == 0 { self.suggest_limits().soonest(accept.at, model::now()) } else { 0 };
+        // A time that the terms name is chosen already.
+        let at = if terms.at == 0 { at } else { 0 };
         let done = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.star_close(serial, window, cx);
             this.star_reread(cx);
@@ -399,8 +433,8 @@ impl Rustgram {
                 let none = if offer.ton { Price::Ton(0) } else { Price::Stars(0) };
                 let asked = price.filter(|price| *price != Price::Free).unwrap_or(none);
                 let (sum, percent) = asked.earned(&limits);
-                let parts = [("percent", percent.as_str())];
-                let told = sum.say("lng_suggest_options_you_get_stars", "lng_suggest_options_you_get_ton", &parts);
+                let key = if offer.ton { "lng_suggest_options_you_get_ton" } else { "lng_suggest_options_you_get_stars" };
+                let told = say_sum(key, sum, &[("percent", percent.as_str())]);
                 let warning = if offer.ton { String::new() } else { format!("\n\n{}", t("lng_suggest_options_stars_warning")) };
                 format!("{told}{warning}")
             }
@@ -541,7 +575,7 @@ mod tests {
         assert!(question(&accept(false, Price::Stars(100)), &limits).contains("**100 "));
         assert!(question(&accept(true, Price::Stars(100)), &limits).contains("**85 "));
         let ton = question(&accept(true, Price::Ton(150)), &limits);
-        assert!(ton.contains("**1,27 ") && ton.contains("**Радио 5**"), "{ton}");
+        assert!(ton.contains("**1,275 ") && ton.contains("**Радио 5**"), "{ton}");
         assert!(!question(&accept(false, Price::Free), &limits).contains("\n\n"));
     }
 }

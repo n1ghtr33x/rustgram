@@ -83,9 +83,11 @@ pub struct When {
     then: Option<(&'static str, Then)>,
     /// So many seconds ahead it may be
     pub longest: i64,
+    /// Why it is asked for once more
+    about: Option<String>,
 }
 
-type Then = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
+pub type Then = Rc<dyn Fn(&mut Rustgram, i64, &mut Window, &mut Context<Rustgram>)>;
 
 impl When {
     pub fn title(&self) -> &'static str {
@@ -257,7 +259,7 @@ impl Rustgram {
         let (day, time) = texts(at);
         let day = self.box_field(t("lng_date_input_day"), &day, window, cx);
         let time = self.box_field(t("own_time"), &time, window, cx);
-        self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None, longest: LONGEST }), window, cx);
+        self.ask(Dialog::When(When { chat, message, day, time, month: None, then: None, longest: LONGEST, about: None }), window, cx);
     }
 
     /// Asks for a time for something else, an hour from now at first.
@@ -285,6 +287,14 @@ impl Rustgram {
         if let Some(Dialog::When(when)) = &mut self.dialog {
             when.then = Some((title, Rc::new(then)));
             when.longest = longest;
+        }
+    }
+
+    /// Tells in the box that has just been opened why it is there.
+    pub fn when_about(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(Dialog::When(when)) = &mut self.dialog {
+            when.about = Some(text);
+            cx.notify();
         }
     }
 
@@ -359,6 +369,7 @@ impl Rustgram {
             ("in-morning", t("own_tomorrow_at_9_00"), morning),
         ];
         div()
+            .children(when.about.as_ref().map(|text| div().mb(px(12.)).text_color(c("windowSubTextFg")).child(text.clone())))
             .child(div().flex().gap(px(16.)).child(day).child(time))
             // The two do not fit into the least window.
             .children(when.month.is_none().then(|| div().mt(px(14.)).flex().flex_wrap().gap(px(14.)).children(quick.map(

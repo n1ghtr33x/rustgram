@@ -238,6 +238,9 @@ impl Rustgram {
         }
         self.cancel_recording(cx);
         self.cancel_edit(cx);
+        if self.suggest.before().is_some() {
+            self.suggest_cancel(cx);
+        }
         self.save_draft(cx);
         self.suggest.leave();
         // Telegram goes on to tell about a chat that another window shows.

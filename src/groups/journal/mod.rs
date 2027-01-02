@@ -2,7 +2,7 @@
 //! history/admin_log.
 
 mod deeds;
-mod demo;
+pub mod demo;
 mod filter;
 mod rows;
 mod view;

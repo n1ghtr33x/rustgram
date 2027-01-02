@@ -83,6 +83,9 @@ impl Rustgram {
             chat.messages.push(message.clone());
             chat.last = Some(message);
         }
+        if std::env::args().any(|arg| arg == "--unsent") {
+            self.suggest_demo_unsent(CHAT);
+        }
         // One of these chats may be open already.
         self.rebuild();
     }

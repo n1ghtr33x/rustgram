@@ -688,6 +688,7 @@ impl Rustgram {
                 })
                 .or_else(|| self.passing_bar(scale, cx)),
         ))
+        .child(anim::fold(("suggest-waits-in", self.glide.number), 49., c("historyReplyBg"), self.suggest_waits(scale, cx)))
         .child(anim::fold(("suggest-in", self.glide.number), 49., c("historyReplyBg"), self.suggest_bar(scale, cx)))
         .child(anim::fold(
             ("link-bar", self.glide.number),

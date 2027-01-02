@@ -181,11 +181,20 @@ impl Rustgram {
         let offer = self.suggest_take(chat, cx);
         let how = crate::messages::later::How { offer, ..self.how_for(chat) };
         let (topic, options) = (self.topic(chat), how.options());
+        let held = offer.map(|terms| {
+            // An offer goes with one message, so that is all of the text.
+            let words = types::InputMessageText { text: letter.text.write(), ..Default::default() };
+            let contents = vec![InputMessageContent::InputMessageText(words)];
+            self.suggest_hold_sent((chat, thread_of(&topic)), contents, letter.replied.clone(), terms)
+        });
         cx.spawn(async move |this, cx| {
             if let Err(error) = letter.send(chat, &topic, &options, client).await {
                 let _ = this.update(cx, |this, cx| {
+                    if let Some(held) = held {
+                        return this.suggest_back(held, &error, cx);
+                    }
                     this.letter_back(chat, thread_of(&topic), letter, cx);
-                    this.suggest_back(chat, offer, &error, cx)
+                    this.tell_not_sent(chat, &error, cx)
                 });
             }
         })

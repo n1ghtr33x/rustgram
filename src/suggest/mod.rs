@@ -7,12 +7,15 @@
 //! names the sum and the one who pays.
 
 pub mod demo;
+mod held;
 mod said;
 mod sheet;
 mod view;
 
+pub use held::Held;
 pub use said::{is_decision, said};
 pub use sheet::Sheet;
+use held::Trace;
 use sheet::Goal;
 pub use view::{decision, plate};
 
@@ -29,15 +32,16 @@ use crate::{
         sheet::{Paying, Verdict, verdict},
     },
     telegram::{
-        model::{Button, ButtonLook, Chat, Media, Message, Press},
+        model::{self, Button, ButtonLook, Chat, Media, Message, Press},
+        requests::thread_of,
         written::{Written, markdown},
     },
     ui::Rustgram,
 };
 use gpui::{Context, Div, Focusable, Pixels, Point, Stateful, Window, div, prelude::*, px};
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
-    enums::{InputMessageContent, InputMessageReplyTo, OptionValue, SuggestedPostPrice, SuggestedPostState},
+    enums::{InputMessageContent, OptionValue, SuggestedPostPrice, SuggestedPostState},
     functions, types,
 };
 
@@ -86,25 +90,29 @@ impl Price {
         }
     }
 
-    /// One of two phrases, which differ by the kind of money, with the number
-    /// in it. The parts of a Toncoin go with the word for several.
+    /// One of two phrases, which differ by the kind of money, with the number in it
     fn say(self, stars: &str, ton: &str, parts: &[(&str, &str)]) -> String {
-        let key = if matches!(self, Self::Ton(_)) { ton } else { stars };
-        let (sum, floor) = (self.amount(), self.amount().floor());
-        tn_as(key, if sum == Amount::whole(floor) { floor } else { 5 }, &sum.text(), parts)
+        say_sum(if matches!(self, Self::Ton(_)) { ton } else { stars }, self.amount(), parts)
     }
 
     /// What is left of it for the channel, and how much that is in percents:
     /// PriceAfterCommission and FormatAfterCommissionPercent
-    fn earned(self, limits: &Limits) -> (Self, String) {
+    fn earned(self, limits: &Limits) -> (Amount, String) {
         let (sum, part) = match self {
-            Self::Free => (Self::Free, 1000),
-            Self::Stars(count) => (Self::Stars(count.saturating_mul(limits.star_part) / 1000), limits.star_part),
-            Self::Ton(cents) => (Self::Ton(cents.saturating_mul(limits.ton_part) / 1000), limits.ton_part),
+            Self::Free => (Amount::default(), 1000),
+            // A star is never cut, and a Toncoin is, to the billionth.
+            Self::Stars(count) => (Amount::whole(count.saturating_mul(limits.star_part) / 1000), limits.star_part),
+            Self::Ton(cents) => (Amount::nanos(cents.saturating_mul(limits.ton_part).saturating_mul(10_000)), limits.ton_part),
         };
         let rest = if part % 10 == 0 { String::new() } else { format!(",{}", part % 10) };
         (sum, format!("{}{rest}%", part / 10))
     }
+}
+
+/// A phrase with a sum in it. The parts of a Toncoin go with the word for several.
+fn say_sum(key: &str, sum: Amount, parts: &[(&str, &str)]) -> String {
+    let floor = sum.floor();
+    tn_as(key, if sum == Amount::whole(floor) { floor } else { 5 }, &sum.text(), parts)
 }
 
 /// What is offered for a post, and when it is to be published
@@ -244,10 +252,15 @@ impl Limits {
         }
     }
 
-    /// The time as Telegram takes it: never sooner than it may be
-    fn soonest(&self, at: i64, now: i64) -> i64 {
-        // A minute is to spare, for the clock shows no seconds.
-        if at == 0 { 0 } else { at.clamp(now + self.delay.0 + 60, now + self.delay.1) }
+    /// Whether Telegram takes such a time
+    fn keeps(&self, at: i64, now: i64) -> bool {
+        at == 0 || (now + self.delay.0..=now + self.delay.1).contains(&at)
+    }
+
+    /// The nearest time to this one that it takes, as the clock shows it: in
+    /// whole minutes, and with one to spare for the next press
+    fn nearest(&self, at: i64, now: i64) -> i64 {
+        at.clamp((now + self.delay.0 + 119) / 60 * 60, now + self.delay.1)
     }
 }
 
@@ -268,8 +281,8 @@ fn typed_ton(text: &str) -> Option<i64> {
 struct Change {
     chat: i64,
     message: Message,
-    /// What was in the field before
-    before: Written,
+    /// What was in the field before, with its answer and its terms
+    before: Held,
 }
 
 #[derive(Default)]
@@ -281,6 +294,10 @@ pub struct State {
     pub menu: Option<(Point<Pixels>, i64, i64)>,
     /// What Telegram has told about `OPTIONS`
     told: HashMap<String, i64>,
+    /// What has not gone and waits for the field, in all chats
+    waiting: Vec<Held>,
+    /// How many there have been
+    held: u64,
 }
 
 impl State {
@@ -299,6 +316,12 @@ impl State {
         self.draft.filter(|(of, _)| *of == chat && self.change.is_none()).map(|(_, terms)| terms)
     }
 
+    /// Whether an offer stands over the field, for a new message or for one
+    /// that is written anew
+    pub fn offers(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub fn put(&mut self, chat: i64, terms: Option<Terms>) {
         if self.change.is_none() {
             self.draft = terms.map(|terms| (chat, terms));
@@ -306,8 +329,13 @@ impl State {
     }
 
     /// What was in the field before a suggested message came into it
-    pub fn before(&self) -> Option<&Written> {
+    pub fn before(&self) -> Option<&Held> {
         self.change.as_ref().map(|change| &change.before)
+    }
+
+    /// The chat is gone, and nothing can wait for it.
+    pub fn forget(&mut self, chat: i64) {
+        self.waiting.retain(|held| held.place().0 != chat);
     }
 }
 
@@ -330,14 +358,40 @@ impl Rustgram {
         self.letters.holds(chat) && !self.letters.is_ours(chat)
     }
 
-    /// Whether there is an offer that cannot go with so many messages:
-    /// Telegram takes one post at a time, and the user hears of it.
+    /// Whether there is an offer that cannot go with so many messages, or not
+    /// any more: Telegram takes one post at a time and none for the past. The
+    /// user hears of it, and the offer stays where it is.
     pub fn suggest_refuses(&mut self, chat: i64, count: usize, cx: &mut Context<Self>) -> bool {
-        let refused = count > 1 && self.suggest.terms(chat).is_some();
-        if refused {
+        let Some(terms) = self.suggest.terms(chat) else { return false };
+        if count > 1 {
             self.notify_user(t("own_suggest_one").into(), cx);
+            return true;
         }
-        refused
+        self.suggest_late(chat, terms, cx)
+    }
+
+    /// Whether Telegram still takes the time of an offer
+    pub fn suggest_in_time(&self, terms: Terms) -> bool {
+        self.suggest_limits().keeps(terms.at, model::now())
+    }
+
+    /// Whether the time over the field has gone by. Another one is asked for.
+    fn suggest_late(&mut self, chat: i64, terms: Terms, cx: &mut Context<Self>) -> bool {
+        if self.suggest_in_time(terms) {
+            return false;
+        }
+        let then = move |this: &mut Self, at: i64, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some((_, terms)) = this.suggest.draft.as_mut().filter(|(of, _)| *of == chat) {
+                terms.at = at;
+                this.save_draft_later(cx);
+                cx.notify();
+            }
+        };
+        self.star_with_window(cx, move |this, window, cx| {
+            this.suggest_ask_when(t("lng_suggest_options_date"), terms.at, Rc::new(then), window, cx);
+            this.when_about(t("own_suggest_late").into(), cx);
+        });
+        true
     }
 
     /// The offer that goes with the message which is sent now
@@ -346,27 +400,6 @@ impl Rustgram {
         self.suggest.draft = None;
         self.save_draft_later(cx);
         Some(terms)
-    }
-
-    /// Telegram has not taken the message, so the offer stands there again.
-    pub fn suggest_back(&mut self, chat: i64, terms: Option<Terms>, error: &types::Error, cx: &mut Context<Self>) {
-        if let Some(terms) = terms.filter(|_| self.selected == Some(chat) && self.suggest.draft.is_none()) {
-            self.suggest.put(chat, Some(terms));
-        }
-        self.suggest_refused(chat, terms, error, cx);
-    }
-
-    /// Who offers more than there is hears what is missing.
-    fn suggest_refused(&mut self, chat: i64, terms: Option<Terms>, error: &types::Error, cx: &mut Context<Self>) {
-        let text = match terms.map(|terms| terms.price) {
-            Some(Price::Stars(_)) => "own_not_enough_stars_on",
-            Some(Price::Ton(_)) => "lng_suggest_low_ton_text",
-            _ => return self.tell_not_sent(chat, error, cx),
-        };
-        match verdict(error, true) {
-            Verdict::Poor => self.notify_user(t(text).into(), cx),
-            _ => self.tell_not_sent(chat, error, cx),
-        }
     }
 
     /// The button beside the field: an offer for nothing at first
@@ -403,12 +436,17 @@ impl Rustgram {
         true
     }
 
-    /// The cross of the bar
+    /// The cross of the bar. What was in the field before a suggested message
+    /// came into it is there again, with its terms.
     pub fn suggest_cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some(change) = self.suggest.change.take() {
-            self.composer.update(cx, |input, cx| input.put(&change.before, cx));
+        match self.suggest.change.take() {
+            Some(change) => {
+                // Another message may be edited over it.
+                self.cancel_edit(cx);
+                self.suggest_into_field(change.before, cx)
+            }
+            None => self.suggest.draft = None,
         }
-        self.suggest.draft = None;
         self.save_draft_later(cx);
         cx.notify();
     }
@@ -435,15 +473,14 @@ impl Rustgram {
         let Some(found) = self.message(chat, message).cloned().filter(|_| self.selected == Some(chat)) else { return };
         let Some(offer) = found.offer else { return };
         self.cancel_edit(cx);
-        self.suggest_cancel(cx);
-        self.reply_to = None;
+        if self.suggest.change.is_some() {
+            self.suggest_cancel(cx);
+        }
         let text = Written { text: found.text.clone(), entities: found.entities.clone() };
-        let before = self.composer.read(cx).written();
-        self.composer.update(cx, |input, cx| input.put(&text, cx));
-        self.suggest.draft = Some((chat, offer.terms));
-        self.suggest.change = Some(Change { chat, message: found, before });
+        let root = self.thread.as_ref().map_or(0, |thread| thread.root);
+        let held = self.suggest_hold_change((chat, root), found, text, offer.terms);
+        self.suggest_into_field(held, cx);
         window.focus(&self.composer.focus_handle(cx), cx);
-        cx.notify();
     }
 
     /// Sends what was written anew, if something is. The message that it is
@@ -470,25 +507,24 @@ impl Rustgram {
             self.notify_user(tn("lng_edit_limit_reached", over as i64, &[]), cx);
             return true;
         }
+        if self.suggest_late(chat, terms, cx) {
+            return true;
+        }
         let again = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.suggest_send_change(cx);
         };
         if !self.star_may_send(&[chat], 1, cx, again) {
             return true;
         }
-        let options = self.suggest_options(chat, terms);
+        let (topic, options) = (self.topic(chat), self.suggest_options(chat, terms));
+        let held = self.suggest_hold_change((chat, thread_of(&topic)), old.clone(), text.clone(), terms);
         self.suggest_cancel(cx);
         let Some(client) = self.client() else {
             let made = Message { text: text.text, entities: text.entities, ..old };
             self.suggest_made_up(chat, made, terms, cx);
             return true;
         };
-        let topic = self.topic(chat);
-        let reply = InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-            message_id: old.id,
-            quote: None,
-            checklist_task_id: 0,
-        });
+        let reply = held::answer(old.id);
         cx.spawn(async move |this, cx| {
             let mut words = text.write();
             markdown(&mut words, client).await;
@@ -515,10 +551,7 @@ impl Rustgram {
             // PLACE OF PAYMENT: as with `add_offer` below
             let sent = functions::send_message(chat, topic, Some(reply), Some(options), content, client).await;
             let Err(error) = sent else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.give_back(chat, 0, &text, 0, cx);
-                this.suggest_refused(chat, Some(terms), &error, cx);
-            });
+            let _ = this.update(cx, |this, cx| this.suggest_back(held, &error, cx));
         })
         .detach();
         true
@@ -532,6 +565,13 @@ impl Rustgram {
     /// SendSuggest: other terms for a message, or the first ones for one that
     /// has none. Telegram sends it once more with them.
     fn suggest_offer(&mut self, chat: i64, message: i64, terms: Terms, cx: &mut Context<Self>) {
+        // A question about the price of messages may have taken a while.
+        if !self.suggest_in_time(terms) {
+            return self.star_with_window(cx, move |this, window, cx| {
+                this.suggest_ask_moment(chat, message, terms, window, cx);
+                this.when_about(t("own_suggest_late").into(), cx);
+            });
+        }
         let again = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.suggest_offer(chat, message, terms, cx)
         };
@@ -549,13 +589,19 @@ impl Rustgram {
         let Some(paying) = Paying::of(client, format!("suggested {chat} {message}")) else {
             return self.notify_user(t("own_star_no_answer").into(), cx);
         };
+        // Nothing else is sent with these terms meanwhile.
+        let trace = Trace { chat, after: self.suggest_last(chat), answers: 0, terms, words: None };
         cx.spawn(async move |this, cx| {
-            let _paying = paying;
             // PLACE OF PAYMENT: nothing is paid now, but the one who suggests
             // the post pays this sum as soon as it is accepted.
-            if let Err(error) = functions::add_offer(chat, message, options, client).await {
-                let _ = this.update(cx, |this, cx| this.suggest_refused(chat, Some(terms), &error, cx));
-            }
+            let Err(error) = functions::add_offer(chat, message, options, client).await else { return drop(paying) };
+            let _ = this.update(cx, |this, cx| {
+                this.suggest_refused(chat, terms, &error, cx);
+                if verdict(&error, true) == Verdict::Unknown {
+                    // Until that is known it does not go for a second time.
+                    this.suggest_search(trace, cx, move |_, _, _| drop(paying));
+                }
+            });
         })
         .detach();
     }
@@ -564,7 +610,7 @@ impl Rustgram {
     pub fn suggest_loses(&self, chat: i64, messages: &[i64]) -> Option<(&'static str, &'static str)> {
         let age = self.suggest.told.get(AGE).copied().unwrap_or(86400);
         let posts = messages.iter().filter_map(|id| self.message(chat, *id));
-        Some(match loses(posts, crate::telegram::model::now(), age)? {
+        Some(match loses(posts, model::now(), age)? {
             true => (t("lng_suggest_warn_title_ton"), t("lng_suggest_warn_text_ton")),
             false => (t("lng_suggest_warn_title_stars"), t("lng_suggest_warn_text_stars")),
         })
@@ -590,7 +636,7 @@ fn loses<'a>(posts: impl Iterator<Item = &'a Message>, now: i64, age: i64) -> Op
 
 /// The time as it stands in the rows: FormatDateTime
 fn time_words(at: i64) -> String {
-    if at == 0 { t("lng_suggest_action_time_any").into() } else { crate::telegram::model::exact(at) }
+    if at == 0 { t("lng_suggest_action_time_any").into() } else { model::exact(at) }
 }
 
 /// SuggestOptionsBar::composeText
@@ -625,9 +671,22 @@ mod tests {
         let refused = |price| LIMITS.refuses(price).is_some();
         assert!(!refused(Price::Free) && !refused(Price::Stars(5)) && !refused(Price::Ton(1)));
         assert!(refused(Price::Stars(4)) && refused(Price::Stars(100_001)) && refused(Price::Ton(1_000_001)));
-        assert_eq!(Price::Stars(101).earned(&LIMITS), (Price::Stars(85), "85%".into()));
-        assert_eq!(Price::Ton(150).earned(&LIMITS), (Price::Ton(128), "85,5%".into()));
-        assert_eq!((LIMITS.soonest(0, 1000), LIMITS.soonest(1001, 1000)), (0, 1360));
+        assert_eq!(Price::Stars(101).earned(&LIMITS), (Amount::whole(85), "85%".into()));
+        assert_eq!(Price::Ton(150).earned(&LIMITS), (Amount::nanos(1_282_500_000), "85,5%".into()));
+        // The least that can be offered is not worth nothing.
+        assert_eq!(Price::Ton(1).earned(&LIMITS).0.text(), "0,00855");
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_had_is_noticed() {
+        let now = 1_000_000;
+        assert!(LIMITS.keeps(0, now) && LIMITS.keeps(now + 300, now) && LIMITS.keeps(now + 2_678_400, now));
+        assert!(!LIMITS.keeps(now - 5, now) && !LIMITS.keeps(now + 299, now) && !LIMITS.keeps(now + 2_678_401, now));
+        for at in [now - 5, now + 299, now + 9_000_000] {
+            let near = LIMITS.nearest(at, now);
+            // There is at least a minute to press the button once more.
+            assert!(LIMITS.keeps(near, now) && (at > now + 300 || near % 60 == 0 && LIMITS.keeps(near, now + 60)), "{at}");
+        }
     }
 
     #[test]

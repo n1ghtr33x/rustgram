@@ -90,12 +90,14 @@ fn same(one: &Option<Draft>, other: &Option<Draft>) -> bool {
 
 impl Rustgram {
     /// What is in the composer now.
-    fn unfinished(&self, cx: &Context<Self>) -> Option<Draft> {
+    pub fn unfinished(&self, cx: &Context<Self>) -> Option<Draft> {
         // What a suggested message is changed to is not a draft.
-        let text = match (&self.editing, self.suggest.before()) {
-            (Some(_), None) => self.draft.clone(),
-            (_, Some(before)) => before.clone(),
-            (None, None) => self.composer.read(cx).written(),
+        if let Some(before) = self.suggest.before() {
+            return Draft::new(&before.text, before.answered(), before.terms);
+        }
+        let text = match &self.editing {
+            Some(_) => self.draft.clone(),
+            None => self.composer.read(cx).written(),
         };
         let chosen = !self.bot_chose_answer() || !text.text.trim().is_empty();
         let answered = self.reply_to.as_ref().filter(|_| chosen);
@@ -236,6 +238,7 @@ impl Rustgram {
         if let Some(chat) = self.chat_mut(id) {
             chat.draft = None;
         }
+        self.suggest.forget(id);
         if self.selected == Some(id) {
             self.cancel_edit(cx);
             self.reply_to = None;

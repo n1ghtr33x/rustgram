@@ -157,6 +157,10 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let offer = self.suggest_take(chat, cx);
+        if let Some(terms) = offer.filter(|terms| !self.suggest_in_time(*terms)) {
+            let held = self.suggest_hold_sent((chat, requests::thread_of(&topic)), contents, replied, terms);
+            return self.suggest_overdue(held, cx);
+        }
         let before = std::mem::replace(&mut self.how.offer, offer);
         self.post_to(chat, topic, contents, replied, marks, cx);
         self.how.offer = before;
@@ -199,8 +203,9 @@ impl Rustgram {
             // The set of the sticker goes to the top, if it is installed.
             options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
         }
-        let (reply_to, offer) = (replied.as_ref().map(Replied::write), self.how.offer);
-        let root = requests::thread_of(&topic);
+        let (reply_to, root) = (replied.as_ref().map(Replied::write), requests::thread_of(&topic));
+        let offer = self.how.offer;
+        let held = offer.map(|terms| self.suggest_hold_sent((chat, root), contents.clone(), replied.clone(), terms));
         let written = match &contents[..] {
             [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
             // The words to a GIF come back to the field.
@@ -236,12 +241,15 @@ impl Rustgram {
             };
             if let Err(error) = result {
                 let _ = this.update(cx, |this, cx| {
+                    if let Some(held) = held {
+                        return this.suggest_back(held, &error, cx);
+                    }
                     if let Some(text) = written {
                         let answered = replied.as_ref().and_then(Replied::here);
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
                     this.answer_back(chat, root, replied, cx);
-                    this.suggest_back(chat, offer, &error, cx)
+                    this.tell_not_sent(chat, &error, cx)
                 });
             }
         })

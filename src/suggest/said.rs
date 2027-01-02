@@ -1,10 +1,11 @@
 //! What Telegram says in the chat when a suggested post is decided about:
 //! GenerateSuggestDecisionMedia.
 
-use super::{Price, time_words};
+use super::{Price, say_sum, time_words};
 use crate::{
     kit::lang::{t, tf},
     people::profile::Person,
+    stars::Amount,
     telegram::model::Chat,
 };
 use std::collections::HashMap;
@@ -45,12 +46,7 @@ pub fn said(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>) -
         }
         MessageContent::MessageSuggestedPostDeclined(m) => (declined(channel, &m.comment), m.suggested_post_message_id),
         MessageContent::MessageSuggestedPostPaid(m) => {
-            let price = match m.ton_amount {
-                0 => Price::Stars(m.star_amount.star_count),
-                nanos => Price::Ton(nanos / 10_000_000),
-            };
-            let words = price.say("lng_action_suggest_success_stars", "lng_action_suggest_success_ton", &[("from", channel)]);
-            (words, m.suggested_post_message_id)
+            (paid(channel, (&m.star_amount).into(), m.ton_amount), m.suggested_post_message_id)
         }
         MessageContent::MessageSuggestedPostRefunded(m) => {
             let words = match m.reason {
@@ -90,6 +86,15 @@ pub fn approved(channel: &str, payer: Option<&str>, price: Price, at: i64) -> St
     lines.join("\n\n")
 }
 
+/// What the channel has got, in stars or in billionths of a Toncoin
+fn paid(channel: &str, stars: Amount, nanos: i64) -> String {
+    let (key, sum) = match nanos {
+        0 => ("lng_action_suggest_success_stars", stars),
+        _ => ("lng_action_suggest_success_ton", Amount::nanos(nanos)),
+    };
+    say_sum(key, sum, &[("from", channel)])
+}
+
 fn failed(own: bool, price: Price) -> String {
     let key = match (own, price) {
         (true, Price::Ton(_)) => "lng_suggest_action_your_not_enough_ton",
@@ -121,5 +126,9 @@ mod tests {
         let ton = &lines(Some("Лена"), Price::Ton(150))[2];
         assert!(ton.contains("Лена") && ton.contains("1,5"), "{ton}");
         assert_ne!(failed(true, Price::Stars(1)), failed(false, Price::Stars(1)));
+        // 85% of the least price, and not zero
+        let got = paid("Радио 5", Amount::default(), 8_500_000);
+        assert!(got.contains("0,0085") && got.contains("Радио 5"), "{got}");
+        assert!(paid("Радио 5", Amount::whole(42), 0).contains("42"));
     }
 }

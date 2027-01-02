@@ -1467,4 +1467,17 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_workdir_failed" = "Could not open the folder of \"-workdir\": {folder}\n\n{error}\n\nThe program has not started, and the usual folder was left alone. If the path ends with \\ before the quote, take that backslash away.";
 "own_suggest_one" = "An offer goes with one message only";
 "own_suggest_changed" = "The terms of the post have changed. Look at them again before accepting.";
+"own_suggest_late" = "This time cannot be offered any more. Choose another one.";
+"own_suggest_moved" = "The post cannot be published at the chosen time. The nearest possible one: {time}. Look at it and press once more.";
+"own_suggest_unknown" = "The connection was lost, and it is not known whether the offer got through. Checking if it is in the chat.";
+"own_suggest_went" = "The connection was lost, but the offer got through: it is in the chat.";
+"own_suggest_absent" = "The offer did not reach Telegram. You can send it again.";
+"own_suggest_asked" = "Checking whether the offer got through";
+"own_suggest_lost" = "Not known if it got through. Back to the field";
+"own_suggest_lost_again" = "Not known if it got through. Send again";
+"own_suggest_back" = "Not sent. Back to the field";
+"own_suggest_again" = "Not sent. Send again";
+"own_suggest_aside" = "Put aside. Back to the field";
+"own_suggest_file" = "attachment";
+"own_suggest_inline" = "A result of a bot cannot be suggested to a channel. Remove the offer above the field to send it as a usual message.";
 "own_gift_no_price" = "Could not find out what the upgrade costs.";
