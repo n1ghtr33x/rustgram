@@ -248,7 +248,7 @@ impl Rustgram {
             ]);
         }
         let told = self.star_told(bill).map(|told| told.pt(px(10.)));
-        let list = div().id("boosters").max_h(px(560.)).overflow_y_scroll().children(body);
+        let list = div().id("boosters").max_h(px(crate::ui::list_room(100., 560.))).overflow_y_scroll().children(body);
         sheet.child(scroll::scrolled("boosters-scroll", list, |bar| bar.solid())).children(told)
     }
 

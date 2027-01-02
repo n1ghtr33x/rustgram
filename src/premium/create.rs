@@ -542,7 +542,7 @@ impl Rustgram {
             body.extend(self.raffle_new_months(serial, choice, cx));
         }
         body.extend(self.raffle_new_rest(serial, making, group, cx));
-        let list = div().id("giveaway-new").max_h(px(400.)).overflow_y_scroll().children(body);
+        let list = div().id("giveaway-new").max_h(px(crate::ui::list_room(310., 400.))).overflow_y_scroll().children(body);
         let asked = making.sure.as_deref() == Some(making.prize.read(cx).text());
         let words = if asked { t("lng_giveaway_start_sure") } else { "" };
         let button = big_button("star-ok", t("lng_giveaway_start"), bill.busy.is_some())
@@ -798,7 +798,7 @@ impl Rustgram {
     }
 
     fn raffle_new_pick(&self, bill: &Bill, title: &'static str, making: &Making, rows: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
-        let list = div().id("giveaway-pick").h(px(420.)).overflow_y_scroll().children(rows);
+        let list = div().id("giveaway-pick").h(px(crate::ui::list_room(200., 420.))).overflow_y_scroll().children(rows);
         let serial = bill.serial;
         // The cross leads back: what is chosen already stays.
         let back = cross_sign("boxTitleCloseFg").on_click(cx.listener(move |this, _, _, cx| {

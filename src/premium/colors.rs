@@ -540,7 +540,8 @@ impl Rustgram {
         if let (Some(chat), true) = (colors.chat, colors.group) {
             body.extend(self.wallpaper_part(chat, colors, cx));
         }
-        let list = div().id("colors").max_h(px(560.)).overflow_y_scroll().children(body);
+        let around = if tabs.is_some() { 200. } else { 150. };
+        let list = div().id("colors").max_h(px(crate::ui::list_room(around, 560.))).overflow_y_scroll().children(body);
         let bar = scroll::scrolled("colors-scroll", list, |bar| bar.solid());
         sheet.children(tabs).child(bar).child(self.star_button(bill, t("lng_settings_color_apply"), cx))
     }

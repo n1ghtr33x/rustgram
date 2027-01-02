@@ -42,6 +42,12 @@ pub fn page_focus(cx: &App) -> FocusHandle {
     PAGE_FOCUS.with_borrow_mut(|focus| focus.get_or_insert_with(|| cx.focus_handle()).clone())
 }
 
+/// How high a list in a box may be: `most`, or what the window leaves beside
+/// the title, the buttons and the margins of the box, which take `around`.
+pub fn list_room(around: f32, most: f32) -> f32 {
+    (MENU_ROOM.get() - around).clamp(120., most)
+}
+
 /// A new frame begins, and no menu has been drawn into it yet.
 pub fn begin_menus(window: &Window) {
     MENU_DRAWN.set(false);
