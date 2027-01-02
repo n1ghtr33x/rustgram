@@ -36,17 +36,6 @@ fn stars(count: i64) -> String {
     format!("{count} {}", word(last, "own_word_stars"))
 }
 
-fn time(months: i32, days: i32) -> String {
-    match months {
-        0 => format!("{days} {}", word(days, "own_word_days")),
-        months => format!("{months} {}", word(months, "own_word_months")),
-    }
-}
-
-fn with_text(line: String, text: &types::FormattedText) -> String {
-    if text.text.is_empty() { line } else { format!("{line}\n«{}»", text.text) }
-}
-
 /// Things that are said in the middle of the chat.
 pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
     let name = if scene.name.is_empty() { t("own_a_member_2") } else { scene.name };
@@ -179,11 +168,6 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
                 far => say("own_km", &[("value", &format!("{:.1}", far as f32 / 1000.))]).replace('.', ","),
             };
             say("own_it_is_between_and", &[("value", &sender(&m.traveler_id)), ("value2", &sender(&m.watcher_id)), ("far", &far)])
-        }
-        Content::MessagePremiumGiftCode(m) => {
-            let channel = m.creator_id.as_ref().map(sender).unwrap_or_default();
-            let from = (m.is_from_giveaway, m.is_unclaimed);
-            with_text(crate::premium::code::words(&channel, from, m.month_count.into(), m.day_count.into()), &m.text)
         }
         Content::MessageGiveawayCreated(_) => t("own_a_giveaway_has_started").into(),
         Content::MessageGiveawayCompleted(m) => {

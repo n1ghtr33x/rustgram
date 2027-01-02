@@ -11,7 +11,7 @@ use crate::{
     telegram::events::Scene,
 };
 use tdlib_rs::{
-    enums::{GiftResalePrice, MessageContent as Content, UpgradedGiftOrigin},
+    enums::{GiftResalePrice, MessageContent as Content, MessageSender, UpgradedGiftOrigin},
     types,
 };
 
@@ -84,8 +84,11 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
         Content::MessageUpgradedGift(m) => unique(m, me, from, &called),
         Content::MessageRefundedUpgradedGift(_) => plain(t("lng_action_gift_refunded").into()),
         Content::MessageGiftedPremium(m) => received(&price(m.amount, &m.currency)),
-        Content::MessagePremiumGiftCode(m) if m.is_from_giveaway || m.amount == 0 => return None,
-        Content::MessagePremiumGiftCode(m) => received(&price(m.amount, &m.currency)),
+        Content::MessagePremiumGiftCode(m) => match &m.creator_id {
+            Some(MessageSender::Chat(from)) => plain(tf(prize(m)[0], &[("channel", &called(from.chat_id))])),
+            _ if m.amount == 0 => t("lng_prize_title").into(),
+            _ => received(&price(m.amount, &m.currency)),
+        },
         Content::MessageGiftedStars(m) => received(&price(m.amount, &m.currency)),
         _ => return None,
     })
@@ -138,6 +141,15 @@ fn unique(m: &types::MessageUpgradedGift, me: bool, from: &str, called: &dyn Fn(
         (..) if own => t("lng_action_gift_transferred_self").into(),
         (..) if me => tf("lng_action_gift_transferred_mine", &[("user", &with)]),
         (..) => tf("lng_action_gift_transferred", &[("user", &with)]),
+    }
+}
+
+/// Where a link with Premium is from, and for how long it gives that
+fn prize(m: &types::MessagePremiumGiftCode) -> [&'static str; 2] {
+    match (m.is_unclaimed, m.is_from_giveaway) {
+        (true, _) => ["lng_prize_unclaimed_about", "lng_prize_unclaimed_duration"],
+        (_, true) => ["lng_prize_about", "lng_prize_duration"],
+        _ => ["lng_prize_gift_about", "lng_prize_gift_duration"],
     }
 }
 
@@ -224,11 +236,7 @@ pub fn card(told: &Told, out: bool) -> Option<Card> {
             asks: false,
         },
         Content::MessagePremiumGiftCode(m) => {
-            let (about, lasts) = match (m.is_unclaimed, m.is_from_giveaway) {
-                (true, _) => ("lng_prize_unclaimed_about", "lng_prize_unclaimed_duration"),
-                (_, true) => ("lng_prize_about", "lng_prize_duration"),
-                _ => ("lng_prize_gift_about", "lng_prize_gift_duration"),
-            };
+            let [about, lasts] = prize(m);
             let lasts = tf(lasts, &[("duration", &format!("**{}**", term(m.month_count, m.day_count)))]);
             let about = tf(about, &[("channel", &format!("**{with}**"))]);
             Card {
@@ -359,6 +367,30 @@ mod tests {
         assert_eq!(card(&told(Content::MessageGift(paid), "Даша"), false).unwrap().button, t("lng_gift_view_unpack"));
         assert_eq!(name(&unique(1207)), "Космический кот #1\u{a0}207");
         assert_eq!((limited(1), limited(500_000)), ("один".into(), "1 из 500K".into()));
+    }
+
+    #[test]
+    fn a_link_with_premium_tells_where_it_is_from() {
+        let code = |from, kind: (bool, bool), amount| types::MessagePremiumGiftCode {
+            is_from_giveaway: kind.0,
+            is_unclaimed: kind.1,
+            amount,
+            ..crate::gifts::demo::code(from)
+        };
+        let (channel, friend) = (crate::stars::sender(-5, false), crate::stars::sender(FRIEND, true));
+        let names = |id| (id == -5).then(|| "News".to_string());
+        let said = |code: &types::MessagePremiumGiftCode| {
+            let scene = Scene { name: "Даша", id: FRIEND, out: false, channel: false, names: &names, said: &|_| None };
+            line(&Content::MessagePremiumGiftCode(code.clone()), &scene).unwrap()
+        };
+        let all = [(true, false), (true, true), (false, false)].map(|kind| code(channel.clone(), kind, 0));
+        for one in &all {
+            let words = [said(one), card(&told(Content::MessagePremiumGiftCode(one.clone()), "News"), false).unwrap().about];
+            assert!(words.iter().all(|words| words.contains("News") && !words.contains('{')), "{words:?}");
+        }
+        assert!(said(&all[0]) != said(&all[1]) && said(&all[0]) != said(&all[2]));
+        // Somebody has paid for it, and that is no prize.
+        assert_eq!(said(&code(friend, (false, false), 1_199)), "Даша отправил(а) Вам подарок стоимостью 11,99 $");
     }
 
     #[test]

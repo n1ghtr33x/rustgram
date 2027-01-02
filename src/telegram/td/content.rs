@@ -783,13 +783,6 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 }]);
             }
         }
-        if let MessageContent::MessagePremiumGiftCode(gift) = &m.content {
-            message.buttons = vec![vec![crate::telegram::model::Button {
-                text: t("lng_prize_open").into(),
-                look: crate::telegram::model::ButtonLook::Usual,
-                press: crate::telegram::model::Press::Code(gift.code.clone()),
-            }]];
-        }
         message
     }
 }

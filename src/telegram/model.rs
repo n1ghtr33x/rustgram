@@ -225,8 +225,6 @@ pub enum ButtonLook {
 pub enum Press {
     /// Like `Callback`, but the password has to be entered
     Secret(String),
-    /// Shows what this gift code gives
-    Code(String),
     Url(String),
     /// Opens a site and may sign the user in there.
     Login { url: String, button: i64 },

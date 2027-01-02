@@ -123,6 +123,24 @@ pub fn premium() -> Vec<types::PremiumGiftPaymentOption> {
         .into()
 }
 
+/// A link with Premium
+pub fn code(from: tdlib_rs::enums::MessageSender) -> types::MessagePremiumGiftCode {
+    types::MessagePremiumGiftCode {
+        creator_id: Some(from),
+        text: formatted(""),
+        is_from_giveaway: false,
+        is_unclaimed: false,
+        currency: "USD".into(),
+        amount: 1_199,
+        cryptocurrency: String::new(),
+        cryptocurrency_amount: 0,
+        month_count: 3,
+        day_count: 90,
+        sticker: Some(sticker(3)),
+        code: "primer".into(),
+    }
+}
+
 /// A round of an auction that goes on, with somebody's bid in it
 pub fn auction(own: Option<(i64, i64)>) -> types::GiftAuctionState {
     let now = model::now() as i32;
@@ -462,23 +480,8 @@ impl Rustgram {
                 expiration_date: (model::now() + 9 * 3600 + 900) as i32,
             })
         };
-        let code = types::MessagePremiumGiftCode {
-            creator_id: Some(crate::stars::sender(FRIEND, true)),
-            text: formatted("Это тебе"),
-            is_from_giveaway: false,
-            is_unclaimed: false,
-            currency: "USD".into(),
-            amount: 1_199,
-            cryptocurrency: String::new(),
-            cryptocurrency_amount: 0,
-            month_count: 3,
-            day_count: 90,
-            sticker: Some(sticker(3)),
-            code: "demo".into(),
-        };
         let told = [
-            (false, Content::MessagePremiumGiftCode(code.clone())),
-            (true, Content::MessagePremiumGiftCode(code)),
+            (true, Content::MessagePremiumGiftCode(code(crate::stars::sender(self.me, true)))),
             (false, Content::MessageGiftedPremium(premium)),
             (true, Content::MessageGiftedStars(stars)),
             (false, Content::MessageGift(usual)),

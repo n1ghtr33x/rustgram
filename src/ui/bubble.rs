@@ -280,7 +280,6 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                     true => el.child(emoji::text(&message.text)),
                     false => el.child(service_words(message, context)),
                 })
-                .children(crate::premium::code::open_button(message, context))
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {

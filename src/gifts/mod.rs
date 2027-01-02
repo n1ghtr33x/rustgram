@@ -243,7 +243,7 @@ impl Rustgram {
                 Some(step) => self.gift_act(serial, view, step, window, cx),
                 None => self.star_close(serial, window, cx),
             },
-            Page::Note(note) => self.gift_note_press(serial, note, window, cx),
+            Page::Note(_) => self.star_close(serial, window, cx),
             Page::Name(naming) => self.gift_named(serial, naming, window, cx),
             Page::Drop(collection) => {
                 self.star_close(serial, window, cx);

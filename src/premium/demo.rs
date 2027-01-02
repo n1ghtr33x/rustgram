@@ -1,12 +1,18 @@
 //! What the example shows of Premium: `--demo=9300` opens a channel with a
 //! giveaway, its winners and a gift code.
 
-use super::{code, giveaway::Raffle};
+use super::giveaway::Raffle;
 use crate::{
-    telegram::model::{self, Button, ButtonLook, Chat, ChatKind, Message, Press},
+    gifts,
+    telegram::{
+        events::Scene,
+        model::{self, Chat, ChatKind, Message},
+        td,
+    },
     ui::Rustgram,
 };
 use gpui::{Context, Window};
+use tdlib_rs::{enums::MessageContent, types};
 
 impl Rustgram {
     /// `--premium=tg://premium_offer` and the like: a link that the example
@@ -44,16 +50,23 @@ impl Rustgram {
         chat.status = "1204 подписчика".into();
         chat.place(model::ALL, 1, false);
         let [start, end] = Raffle::examples(CHAT, vec![101], vec![21, 33, 47]);
-        let open = Button { text: crate::kit::lang::t("lng_prize_open").into(), look: ButtonLook::Usual, press: Press::Code("primer".into()) };
+        let code = types::MessagePremiumGiftCode {
+            is_from_giveaway: true,
+            month_count: 6,
+            ..gifts::demo::code(crate::stars::sender(CHAT, false))
+        };
+        let (code, title) = (MessageContent::MessagePremiumGiftCode(code), chat.title.clone());
+        let scene = Scene { name: &title, id: CHAT, out: false, channel: true, names: &|_| Some(title.clone()), said: &|_| None };
+        let text = gifts::words::line(&code, &scene).unwrap_or_default();
+        let mut prize = Message { text, service: Some(0), ..Message::default() };
+        td::fill(&mut prize, &code);
+        if let Some(told) = &mut prize.gift {
+            told.with = title.clone();
+        }
         let messages = [
             Message { raffle: Some(Box::new(start)), ..Message::default() },
             Message { raffle: Some(Box::new(end)), ..Message::default() },
-            Message {
-                text: code::words(&chat.title, (true, false), 6, 0),
-                service: Some(0),
-                buttons: vec![vec![open]],
-                ..Message::default()
-            },
+            prize,
         ];
         chat.messages = messages
             .into_iter()
