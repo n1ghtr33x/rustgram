@@ -159,6 +159,7 @@ pub struct Rights {
     all: bool,
     pub forward: bool,
     pub copy: bool,
+    pub save: bool,
 }
 
 /// Whether to delete for everyone, and whether that is for the user to choose.
@@ -170,7 +171,7 @@ fn erasure(rights: &[Rights]) -> Option<(bool, bool)> {
 }
 
 /// The messages as text, with their authors when there are several.
-fn transcript(messages: &[Message]) -> String {
+pub fn transcript(messages: &[Message]) -> String {
     let body = |message: &Message| {
         if message.text.is_empty() { message.preview() } else { message.text.clone() }
     };
@@ -661,7 +662,7 @@ impl Rustgram {
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             let own = self.can_write();
             let forward = self.chat(chat).is_some_and(|chat| chat.secret.is_none());
-            let rights = Rights { alone: own, all: own, forward, copy: true };
+            let rights = Rights { alone: own, all: own, forward, copy: true, save: forward };
             let rights = vec![rights; messages.len()];
             then(self, chat, messages, rights, window, cx);
             return;
@@ -676,8 +677,9 @@ impl Rustgram {
                         all: found.can_be_deleted_for_all_users,
                         forward: found.can_be_forwarded,
                         copy: found.can_be_copied,
+                        save: found.can_be_saved,
                     },
-                    Err(_) => Rights { alone: false, all: false, forward: false, copy: false },
+                    Err(_) => Rights { alone: false, all: false, forward: false, copy: false, save: false },
                 });
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1090,7 +1092,7 @@ mod tests {
 
     #[test]
     fn all_are_deleted_in_one_way() {
-        let right = |alone, all| Rights { alone, all, forward: true, copy: true };
+        let right = |alone, all| Rights { alone, all, forward: true, copy: true, save: true };
         assert_eq!(erasure(&[right(true, true), right(true, true)]), Some((false, true)));
         assert_eq!(erasure(&[right(true, true), right(true, false)]), Some((false, false)));
         assert_eq!(erasure(&[right(false, true), right(true, true)]), Some((true, false)));

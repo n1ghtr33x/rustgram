@@ -957,7 +957,7 @@ impl Rustgram {
 
     /// The downloaded film, recording or file of a message of the open chat,
     /// if it may leave the program.
-    fn message_file(&self, message: &Message) -> Option<PathBuf> {
+    pub fn message_file(&self, message: &Message) -> Option<PathBuf> {
         let clip = message.media.as_ref().and_then(|media| media.clip.map(|clip| clip.file));
         let path = self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?)?;
         self.may_reveal(self.selected?, message, path).then(|| path.clone())

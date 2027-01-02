@@ -247,7 +247,10 @@ pub fn cell(
                     .map(|el| crate::chats::carry::pulls(el, std::rc::Rc::new([message].into()), context)),
             )
         })
-        .children(media.clip.filter(|_| !veiled).map(|clip| playback::overlay(message, media.kind, clip, context, (w, h))))
+        .children(media.clip.filter(|_| !veiled).map(|clip| {
+            let over = playback::overlay(message, media.kind, clip, context, (w, h));
+            crate::chats::carry::pulls(over, std::rc::Rc::new([message].into()), context)
+        }))
         .children(Some(media).filter(|media| media.kind == MediaKind::Photo).and_then(|media| transfer(message, media, context)))
 }
 

@@ -74,7 +74,8 @@ impl Rustgram {
         if boxed == self.photos.is_empty() {
             return;
         }
-        let free = self.can_write()
+        let free = !crate::app::carry_out::own()
+            && self.can_write()
             && self.dialog.is_none()
             && !self.viewer_covers()
             && self.editor_focus(cx).is_none();
