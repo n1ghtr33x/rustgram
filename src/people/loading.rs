@@ -101,14 +101,16 @@ struct Page {
 
 impl Page {
     /// What a bot, group or channel says about itself: TDLib gives the bare
-    /// text, and finds the links in it when it is asked to.
-    async fn describe(&mut self, text: String, client: i32) {
+    /// text, and finds the links in it when it is asked to. Only a bot has
+    /// commands there: AboutWithEntities.
+    async fn describe(&mut self, text: String, bot: bool, client: i32) {
         if text.is_empty() {
             return;
         }
         let found = functions::get_text_entities(text.clone(), client).await;
         let entities = found.map_or(Vec::new(), |TextEntities::TextEntities(found)| found.entities);
         self.about = requests::entities(&types::FormattedText { text: text.clone(), entities });
+        self.about.retain(|entity| bot || !matches!(entity.kind, Kind::Link(Link::Command(_))));
         self.lines.push((text, t("own_description")));
     }
 }
@@ -121,6 +123,7 @@ fn demo_links(text: &str) -> Vec<Entity> {
         let link = match word.as_bytes()[0] {
             b'@' => Link::Mention(word.to_string()),
             b'#' => Link::Tag(word.to_string()),
+            b'/' => Link::Command(word.to_string()),
             _ if word.starts_with("https://") => {
                 let end = text[start..].find([' ', ',']).map_or(text.len(), |end| start + end);
                 let url = Link::Url(text[start..end].to_string());
@@ -161,7 +164,7 @@ async fn person(user: i64, client: i32) -> Page {
         }
         page.blocked = matches!(info.block_list, Some(BlockList::Main));
         if let Some(bot) = &info.bot_info {
-            page.describe(bot.short_description.clone(), client).await;
+            page.describe(bot.short_description.clone(), true, client).await;
         }
         if let Some(bio) = info.bio.filter(|bio| !bio.text.is_empty()) {
             page.about = requests::entities(&bio);
@@ -228,7 +231,7 @@ async fn group(id: i64, client: i32) -> Page {
             functions::get_supergroup_full_info(group, client).await
         {
             (page.gifts, page.giftable) = (info.gift_count, info.can_send_gift);
-            page.describe(info.description, client).await;
+            page.describe(info.description, false, client).await;
             page.photos.extend(info.photo);
             if info.can_get_members
                 && let Ok(ChatMembers::ChatMembers(found)) =
@@ -241,7 +244,7 @@ async fn group(id: i64, client: i32) -> Page {
     } else if let Ok(BasicGroupFullInfo::BasicGroupFullInfo(info)) =
         functions::get_basic_group_full_info(-id, client).await
     {
-        page.describe(info.description, client).await;
+        page.describe(info.description, false, client).await;
         page.photos.extend(info.photo);
         page.members = info.members;
     }
@@ -579,7 +582,7 @@ impl Rustgram {
                 profile.lines.insert(0, (link, t("lng_create_group_link")));
             }
         } else if bot {
-            about("Погода в любом городе. Помощь: @example", t("own_description"));
+            about("Погода в любом городе: /weather. Помощь: @example", t("own_description"));
         } else if user == 3 {
             about("Горы, фото и кофе ☕ Мой сайт: https://example.com/anna, канал @rust_every_day, #горы", t("lng_bio_placeholder"));
             let date = types::Birthdate { day: 14, month: 7, year: 1997 };

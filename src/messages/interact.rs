@@ -100,12 +100,18 @@ impl Rustgram {
         state.picked(key, self.translated_text(key.0, message).unwrap_or(&message.text))
     }
 
-    /// A click on a link in a message.
+    /// A click on a link that stands in no chat.
     pub fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_of(0, link, window, cx)
+    }
+
+    /// A click on a link in a message, or in what a bot or a person says about
+    /// itself. `chat` is whose words these are: another one may be open.
+    pub fn follow_of(&mut self, chat: i64, link: Link, window: &mut Window, cx: &mut Context<Self>) {
         // What a link of the short card leads to would open under it.
         let leads = match &link {
             Link::Url(url) | Link::Hidden(url) => is_telegram(url),
-            link => matches!(link, Link::User(_) | Link::Mention(_) | Link::Tag(_)),
+            link => matches!(link, Link::User(_) | Link::Mention(_) | Link::Tag(_) | Link::Command(_)),
         };
         if leads && matches!(self.dialog, Some(Dialog::Card)) {
             self.close_boxes(window, cx);
@@ -136,8 +142,13 @@ impl Rustgram {
                 self.forums.open = None;
                 self.search.update(cx, |search, cx| search.set(&tag, cx));
             }
+            // BotCommandClickHandler: it goes to the chat that it stands in,
+            // which is opened for that, and nowhere when there is none.
             Link::Command(command) => {
-                if self.can_write() {
+                if chat != 0 && self.selected != Some(chat) {
+                    self.open_peer(chat, window, cx);
+                }
+                if chat != 0 && self.selected == Some(chat) && self.can_write() {
                     self.send_plain(command, cx);
                 }
             }
