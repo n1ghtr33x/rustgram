@@ -349,9 +349,10 @@ impl Render for Room {
 /// with `RUSTGRAM_HIDDEN=1`. GPUI must not be busy.
 pub fn hide_away<V: 'static>(window: WindowHandle<V>, (w, h): (f32, f32), cx: &mut AsyncApp) {
     if hidden::on()
-        && let Ok((Some(handle), scale)) = window.update(cx, |_, window, _| (hidden::handle(window), window.scale_factor()))
+        && let Ok(Some((handle, (w, h)))) =
+            window.update(cx, |_, window, _| hidden::handle(window).zip(crate::app::native::outer(window, (w, h))))
     {
-        hidden::place(handle, (w * scale) as i32, (h * scale) as i32);
+        hidden::place(handle, w, h);
     }
 }
 
