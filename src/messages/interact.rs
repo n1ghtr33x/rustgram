@@ -145,11 +145,16 @@ impl Rustgram {
             // BotCommandClickHandler: it goes to the chat that it stands in,
             // which is opened for that, and nowhere when there is none.
             Link::Command(command) => {
-                if chat != 0 && self.selected != Some(chat) {
-                    self.open_peer(chat, window, cx);
-                }
-                if chat != 0 && self.selected == Some(chat) && self.can_write() {
-                    self.send_plain(command, cx);
+                // Only there: it may open later, or not at all.
+                let send = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    if this.selected == Some(chat) && this.can_write() {
+                        this.send_plain(command, cx);
+                    }
+                };
+                match chat {
+                    0 => {}
+                    chat if self.selected == Some(chat) => send(self, window, cx),
+                    chat => self.open_peer_then(chat, send, window, cx),
                 }
             }
             Link::Email(address) => {

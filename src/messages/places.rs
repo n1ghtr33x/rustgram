@@ -482,13 +482,25 @@ impl Rustgram {
 
     /// Opens the chat with a person, which may not exist yet.
     pub fn write_to(&mut self, user: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.write_to_then(user, |_, _, _| {}, window, cx)
+    }
+
+    /// The same, and `then` when the chat was opened.
+    pub fn write_to_then(
+        &mut self,
+        user: i64,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(id) = self.chat_with(user) {
             self.open(id, window, cx);
-            return;
+            return then(self, window, cx);
         }
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             if let Some(chat) = self.begin_demo_chat(user) {
                 self.open(chat, window, cx);
+                then(self, window, cx);
             }
             return;
         };
@@ -496,6 +508,8 @@ impl Rustgram {
         cx.spawn_in(window, async move |this, cx| {
             let answer = functions::create_private_chat(user, false, client).await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
+                // Another account was chosen meanwhile.
+                _ if this.client() != Some(client) => {}
                 Ok(Chat::Chat(chat)) => {
                     let id = chat.id;
                     if this.chat(id).is_none() {
@@ -503,6 +517,7 @@ impl Rustgram {
                     }
                     this.sections.next = way;
                     this.open(id, window, cx);
+                    then(this, window, cx);
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);

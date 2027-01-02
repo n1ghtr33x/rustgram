@@ -19,7 +19,7 @@ pub use scene::{Edits, Scene};
 
 use crate::{
     app::{hidden, keys},
-    kit::{anim, emoji, grab, icons::icon, lang::t, theme::c, tooltip::tip},
+    kit::{anim, backdrop, emoji, grab, icons::icon, lang::t, theme::c, tooltip::tip},
     media::{attach::{self, Attachment, Source, outgoing}, motion::opaque_bgra},
     people::face::{self, Photo, Whose},
     ui::{Rustgram, title_height, key_stop, menu_item, popup, step_focus},
@@ -500,6 +500,16 @@ fn at(point: Point<Pixels>) -> Pt {
     (point.x.as_f32(), point.y.as_f32())
 }
 
+/// The photo of a profile was stored for the editor alone: whatever the camera
+/// has seen does not stay when nobody wants it.
+impl Drop for Editor {
+    fn drop(&mut self) {
+        if self.face.is_some() {
+            let _ = std::fs::remove_file(&self.source);
+        }
+    }
+}
+
 impl Focusable for Editor {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -576,7 +586,7 @@ impl Editor {
         let read = cx.background_executor().spawn(async move {
             // The fonts of the words on the photo take a while the first time.
             draw::wide("a", scene::Face::Serif);
-            let photo = attach::upright(std::fs::read(source)?, |w, h| (w, h))?;
+            let photo = attach::upright(backdrop::file_bytes(&source)?, |w, h| (w, h))?;
             anyhow::Ok((draw::dominant(&photo), photo))
         });
         cx.spawn_in(window, async move |this, cx| {

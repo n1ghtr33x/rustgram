@@ -150,11 +150,16 @@ fn prepare(source: &Source) -> Result<PathBuf> {
         Source::File(path) => backdrop::file_bytes(path)?,
         Source::Bytes(bytes) => bytes.clone(),
     };
-    let scaled = |w: u32, h: u32, short: u32| {
-        let scale = short as f32 / w.min(h).max(1) as f32;
-        ((w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32)
-    };
-    let picture = attach::upright(bytes, |w, h| if w.min(h) > SIDE * 3 { scaled(w, h, SIDE * 3) } else { (w, h) })?;
+    ready(attach::upright(bytes, |w, h| if w.min(h) > SIDE * 3 { scaled(w, h, SIDE * 3) } else { (w, h) })?)
+}
+
+fn scaled(w: u32, h: u32, short: u32) -> (u32, u32) {
+    let scale = short as f32 / w.min(h).max(1) as f32;
+    ((w as f32 * scale).ceil() as u32, (h as f32 * scale).ceil() as u32)
+}
+
+/// Stores the picture for the editor, which removes it when it is closed.
+fn ready(picture: RgbImage) -> Result<PathBuf> {
     let (w, h) = picture.dimensions();
     ensure!(w.max(h) <= w.min(h) * 10, "ten times as long as it is wide");
     let picture = if w.min(h) < SIDE {
@@ -319,7 +324,17 @@ impl Rustgram {
     /// Opens the editor, where the photo is turned, cut and drawn on. Its
     /// button sets the photo.
     pub fn face_edit(&mut self, source: Source, whose: Whose, window: &mut Window, cx: &mut Context<Self>) {
-        let work = cx.background_executor().spawn(async move { prepare(&source) });
+        self.face_open(move || prepare(&source), whose, window, cx)
+    }
+
+    fn face_open(
+        &mut self,
+        make: impl FnOnce() -> Result<PathBuf> + Send + 'static,
+        whose: Whose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let work = cx.background_executor().spawn(async move { make() });
         cx.spawn_in(window, async move |this, cx| {
             let ready = work.await;
             let _ = this.update_in(cx, |this, window, cx| match ready {
@@ -494,25 +509,15 @@ impl Rustgram {
             return;
         };
         self.close_dialog(window, cx);
-        let work = cx.background_executor().spawn(async move {
+        let make = move || {
             let bgra = picture.bgra(true);
             let rgb = RgbImage::from_fn(bgra.width(), bgra.height(), |x, y| {
                 let [b, g, r, _] = bgra.get_pixel(x, y).0;
                 image::Rgb([r, g, b])
             });
-            attach::store(&rgb, &outgoing())
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let stored = work.await;
-            let _ = this.update_in(cx, |this, window, cx| match stored {
-                Ok(path) => this.face_edit(Source::File(path), whose, window, cx),
-                Err(error) => {
-                    eprintln!("camera: {error:#}");
-                    this.notify_user(t("own_could_not_crop_the").into(), cx);
-                }
-            });
-        })
-        .detach();
+            ready(rgb)
+        };
+        self.face_open(make, whose, window, cx);
     }
 
     pub fn face_camera_box(&self) -> (&'static str, Div, &'static str, &'static str) {

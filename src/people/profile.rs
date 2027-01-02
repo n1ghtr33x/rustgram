@@ -970,11 +970,23 @@ impl Rustgram {
     }
 
     pub fn open_peer(&mut self, peer: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_peer_then(peer, |_, _, _| {}, window, cx)
+    }
+
+    /// The same, and `then` when the chat was opened, which may be later.
+    pub fn open_peer_then(
+        &mut self,
+        peer: i64,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.drawer = false;
         if self.chat(peer).is_some() {
             self.open(peer, window, cx);
+            then(self, window, cx);
         } else if self.people.contains_key(&peer) {
-            self.write_to(peer, window, cx);
+            self.write_to_then(peer, then, window, cx);
         } else {
             self.notify_user(t("own_the_chat_is_still").into(), cx);
         }

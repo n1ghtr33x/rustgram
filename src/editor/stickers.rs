@@ -4,7 +4,7 @@
 
 use super::{Editor, draw, scene::Body};
 use crate::{
-    kit::{anim, emoji, icons::icon, input::{InputEvent, TextInput}, lang::t, theme::c},
+    kit::{anim, backdrop, emoji, icons::icon, input::{InputEvent, TextInput}, lang::t, theme::c},
     media::{attach, motion},
     stickers::{
         panel::{CATEGORIES, EMOJI_COLUMNS, INNER, StickerRow},
@@ -490,7 +490,7 @@ impl Editor {
                     Ok(None) => cx.background_executor().timer(Duration::from_millis(50)).await,
                     Ok(Some(found)) => {
                         let read = move || match found {
-                            Found::File(path) => read_picture(std::fs::read(path)?),
+                            Found::File(path) => read_picture(backdrop::file_bytes(&path)?),
                             Found::Frame(frame) => read_frame(&frame),
                         };
                         let _ = this.update(cx, |this, cx| {
@@ -522,7 +522,7 @@ impl Editor {
                 ClipboardEntry::ExternalPaths(paths) => {
                     if let [path] = paths.paths() {
                         let path = path.clone();
-                        return self.picture_put(0.5, move || read_picture(std::fs::read(path)?), cx);
+                        return self.picture_put(0.5, move || read_picture(backdrop::file_bytes(&path)?), cx);
                     }
                 }
                 ClipboardEntry::String(_) => {}
