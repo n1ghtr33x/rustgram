@@ -139,6 +139,24 @@ impl Rise {
         let (stars, next) = cost(looks, self.first, self.at);
         Some((Sum::Stars(stars?), next))
     }
+
+    /// Telegram has told what an upgrade looks like, and what it costs as far
+    /// as it knows. Without a price there is nothing more to wait for.
+    fn learn(&mut self, looks: types::GiftUpgradePreview, first: Option<i64>, at: i64) {
+        (self.looks, self.first, self.at) = (Some(Arc::new(looks)), first, at);
+        self.failed = self.price().is_none().then(|| t("own_gift_no_price").into());
+    }
+
+    /// The words of the button. Nothing while the price is on its way.
+    fn button(&self) -> Option<String> {
+        match self.price() {
+            Some((price, _)) => Some(match price.text() {
+                None => t("lng_gift_upgrade_free").into(),
+                Some(price) => tf("lng_gift_upgrade_button", &[("price", &price)]),
+            }),
+            None => self.failed.is_some().then(|| t("lng_bot_download_retry").into()),
+        }
+    }
 }
 
 impl Rustgram {
@@ -162,7 +180,7 @@ impl Rustgram {
             turn: 0,
             at: now(),
         };
-        let id = kind.id;
+        let (id, first) = (kind.id, rise.first);
         let serial = self.gift_open(Page::Rise(rise), window, cx);
         cx.spawn(async move |this, cx| {
             // The clock goes and the examples come until the box is closed.
@@ -180,23 +198,28 @@ impl Rustgram {
             }
         })
         .detach();
-        let Some(client) = self.client() else { return self.gift_looks(serial, Ok(super::demo::looks()), cx) };
+        let Some(client) = self.client() else { return self.gift_looks(serial, Ok((super::demo::looks(), first)), cx) };
         cx.spawn(async move |this, cx| {
             let found = functions::get_gift_upgrade_preview(id, client).await;
-            let found = found.map(|GiftUpgradePreview::GiftUpgradePreview(looks)| looks);
+            let found = found.map(|GiftUpgradePreview::GiftUpgradePreview(looks)| (looks, first));
             let _ = this.update(cx, |this, cx| this.gift_looks(serial, found, cx));
         })
         .detach();
     }
 
-    fn gift_looks(&mut self, serial: u64, found: Result<types::GiftUpgradePreview, types::Error>, cx: &mut Context<Self>) {
-        let pictures: Vec<types::Sticker> = found.as_ref().map_or(Vec::new(), |looks| {
+    fn gift_looks(
+        &mut self,
+        serial: u64,
+        found: Result<(types::GiftUpgradePreview, Option<i64>), types::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let pictures: Vec<types::Sticker> = found.as_ref().map_or(Vec::new(), |(looks, _)| {
             let symbols = looks.symbols.iter().map(|one| one.sticker.clone());
             looks.models.iter().map(|one| one.sticker.clone()).chain(symbols).collect()
         });
         let Some(Page::Rise(rise)) = self.gift_page(serial) else { return };
         match found {
-            Ok(looks) => rise.looks = Some(Arc::new(looks)),
+            Ok((looks, first)) => rise.learn(looks, first, now()),
             Err(error) => rise.failed = Some(tf("own_did_not_work", &[("reason", &error.message)])),
         }
         for sticker in &pictures {
@@ -213,16 +236,32 @@ impl Rustgram {
         first: Option<i64>,
         cx: &mut Context<Self>,
     ) -> Option<Sum> {
-        self.gift_looks(serial, Ok(looks), cx);
+        self.gift_looks(serial, Ok((looks, first)), cx);
         let Some(Page::Rise(rise)) = self.gift_page(serial) else { return None };
-        (rise.first, rise.at) = (first, now());
         rise.price().map(|(price, _)| price)
+    }
+
+    /// The price could not be read, and the button asks for it once more.
+    fn gift_rise_again(&mut self, serial: u64, rise: Rise, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let id = (!rise.id.is_empty()).then_some(rise.id);
+        self.star_wait(serial, fresh(rise.kind.id, id, client), window, cx, move |this, found, _, cx| {
+            if let Some(Fresh::Looks(looks, first)) = found {
+                this.gift_rise_anew(serial, *looks, first, cx);
+            }
+            // The button may say now what it costs, and that is read first.
+            if let Some(bill) = this.star_bill(serial) {
+                bill.found(true);
+            }
+        });
     }
 
     /// The button of that box. The price is that on it.
     pub(super) fn gift_risen(&mut self, serial: u64, rise: Rise, window: &mut Window, cx: &mut Context<Self>) {
         // Without the answer about the prices nothing says what it costs.
-        let Some((price, _)) = rise.price() else { return };
+        let Some((price, _)) = rise.price() else {
+            return if rise.failed.is_some() { self.gift_rise_again(serial, rise, window, cx) };
+        };
         let (gift, owner) = (rise.kind.id, rise.owner);
         let (act, done) = match rise.id.is_empty() {
             false => (Act::Upgrade { gift, owner, id: rise.id, keep: rise.keep == Some(true) }, String::new()),
@@ -323,21 +362,15 @@ impl Rustgram {
                 },
             )))
         });
-        let (price, next) = rise.price().map_or((None, None), |(price, next)| (Some(price), next));
-        let button = match price.and_then(Sum::text) {
-            None => t("lng_gift_upgrade_free").to_string(),
-            Some(price) => tf("lng_gift_upgrade_button", &[("price", &price)]),
-        };
-        let note = match (&rise.failed, next) {
+        let note = match (&rise.failed, rise.price().and_then(|(_, next)| next)) {
             (Some(failed), _) => Some(failed.clone()),
             (_, Some(left)) => Some(tf("lng_gift_upgrade_decreases", &[("time", &clock(left))])),
             _ => None,
         };
         // The button waits for the price.
-        let button = match price.is_some() {
-            true => self.star_button(bill, button, cx),
-            false if rise.failed.is_some() => div(),
-            false => div().py(px(16.)).text_center().text_color(c("windowSubTextFg")).child(t("lng_contacts_loading")),
+        let button = match rise.button() {
+            Some(words) => self.star_button(bill, words, cx),
+            None => div().py(px(16.)).text_center().text_color(c("windowSubTextFg")).child(t("lng_contacts_loading")),
         };
         sheet
             .child(all)
@@ -459,6 +492,35 @@ mod tests {
         // old price was lower.
         let old = looks(&[(0, 500)], &[]);
         assert_eq!((cost(&old, Some(25), 50).0, cost(&old, Some(450), 50).0, cost(&old, None, 50).0), (Some(25), Some(450), Some(500)));
+    }
+
+    #[test]
+    fn what_could_not_be_read_can_be_asked_for_again() {
+        let mut rise = Rise {
+            kind: super::super::demo::gift(1, 2, 1, None),
+            id: String::new(),
+            owner: 2,
+            hash: "hash".into(),
+            paid: false,
+            keep: None,
+            label: "",
+            first: Some(50),
+            looks: None,
+            failed: None,
+            turn: 0,
+            at: 0,
+        };
+        let retry = Some(t("lng_bot_download_retry").to_string());
+        // It is on its way, and the price of the gift itself is not enough.
+        assert_eq!((rise.button(), rise.price()), (None, None));
+        rise.failed = Some("offline".into());
+        assert_eq!(rise.button(), retry);
+        // The price was refused, and then neither the lists nor the shop have one.
+        rise.learn(looks(&[], &[]), None, 50);
+        assert!(rise.failed.is_some() && rise.button() == retry);
+        rise.learn(looks(&[(0, 80)], &[]), None, 50);
+        assert!(rise.failed.is_none() && rise.button() != retry);
+        assert_eq!(rise.price(), Some((Sum::Stars(80), None)));
     }
 
     #[test]
