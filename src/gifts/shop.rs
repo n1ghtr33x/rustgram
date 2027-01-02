@@ -379,8 +379,9 @@ impl Rustgram {
                     month_count: option.month_count,
                     text,
                 });
-                // This asks for the form; its sum is on the button of the next box.
-                self.load_bill(InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }), None, window, cx);
+                // This asks for the form; its sum is on the button of the next
+                // box. The letter waits for it, and the bill knows its letter.
+                self.raffle_new_bill(serial, InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }), window, cx);
             }
             Thing::Bid(auction) => {
                 self.star_close(serial, window, cx);

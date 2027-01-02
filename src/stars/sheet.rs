@@ -29,8 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tdlib_rs::{
-    enums::{InputInvoice, PaymentResult},
-    types::Error,
+    enums::{InputInvoice, PaymentResult, TelegramPaymentPurpose},
+    types::{self, Error},
 };
 
 /// How long Telegram may think before the box says that nothing is known yet
@@ -55,7 +55,13 @@ pub struct Paying((i32, String));
 
 impl Paying {
     pub fn begin(client: i32, invoice: &InputInvoice) -> Option<Self> {
-        Self::of(client, format!("{invoice:?}"))
+        Self::of(client, match invoice {
+            // Other words with the same gift are no other gift.
+            InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) }) => {
+                format!("premium gift {} {}", gift.user_id, gift.month_count)
+            }
+            _ => format!("{invoice:?}"),
+        })
     }
 
     /// The same for what has no invoice, by a name of its own
@@ -746,6 +752,20 @@ mod tests {
         assert!(Paying::begin(1, &invoice("a")).is_some());
     }
 
+    #[test]
+    fn premium_is_not_given_twice_at_once_whatever_goes_with_it() {
+        let gift = |user_id, month_count, text: &str| {
+            let text = types::FormattedText { text: text.into(), entities: Vec::new() };
+            let gift = types::TelegramPaymentPurposePremiumGift { currency: "USD".into(), amount: 1_199, user_id, month_count, text };
+            InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) })
+        };
+        let first = Paying::begin(-7, &gift(2, 3, "a"));
+        assert!(first.is_some() && Paying::begin(-7, &gift(2, 3, "b")).is_none());
+        assert!(Paying::begin(-7, &gift(3, 3, "a")).is_some() && Paying::begin(-7, &gift(2, 6, "a")).is_some());
+        drop(first);
+        assert!(Paying::begin(-7, &gift(2, 3, "b")).is_some());
+    }
+
     /// A box that is open for a while already
     fn read(serial: u64) -> Bill {
         let since = Instant::now().checked_sub(GRACE * 2).unwrap();
@@ -760,7 +780,8 @@ mod tests {
         // The request goes on, and its button still waits.
         assert!(bill.busy.is_some() && !bill.may_press());
         bill.tell("unknown".into());
-        assert!(bill.busy.is_none());
+        // The words are read first: the second of two quick presses does nothing.
+        assert!(bill.busy.is_none() && !bill.may_press());
         bill.tell_unread("offline".into());
         assert_eq!(bill.told.as_deref(), Some("unknown"));
     }

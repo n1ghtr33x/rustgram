@@ -157,7 +157,7 @@ impl Asked {
 pub struct Checkout {
     invoice: InputInvoice,
     /// The box that has asked for it, if its end matters there: a giveaway
-    /// that is being made
+    /// that is being made, or the letter of a gift
     pub draft: u64,
     /// That the sum is not the one that was seen there
     pub other: String,
@@ -1080,6 +1080,7 @@ impl Rustgram {
                 }
                 this.star_close(serial, window, cx);
                 this.giveaway_answered(&check, Ended::Pending, window, cx);
+                this.premium_given(&check, window, cx);
                 this.notify_user(t("own_the_bank_asks_you").into(), cx);
                 this.star_verify(paid.verification_url, cx);
             }
@@ -1096,13 +1097,22 @@ impl Rustgram {
         });
     }
 
+    /// Premium for somebody is paid for, or the bank has it: the letter that
+    /// has asked for the bill goes, with what it was chosen in. Nothing else
+    /// that is open has to do with it.
+    fn premium_given(&mut self, check: &Checkout, window: &mut Window, cx: &mut Context<Self>) {
+        if let InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) = check.invoice {
+            let gifts = self.gift_chain(check.draft);
+            self.gift_close(&gifts, false, window, cx);
+        }
+    }
+
     fn payment_done(&mut self, serial: u64, check: &Checkout, window: &mut Window, cx: &mut Context<Self>) {
         let slug = self.star_bill(serial).and_then(|bill| bill.slug.take());
         self.tell_app(&slug, "paid");
         if slug.is_some() {
             self.web_pending = None;
         }
-        let gifts = self.gift_chain(serial);
         self.star_close(serial, window, cx);
         if self.client().is_none() {
             self.star_demo_bought(&check.invoice, window, cx);
@@ -1112,7 +1122,7 @@ impl Rustgram {
         self.notify_user(tf("lng_payments_success", &values).replace("**", ""), cx);
         match &check.invoice {
             InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
-                self.gift_close(&gifts, false, window, cx)
+                self.premium_given(check, window, cx)
             }
             InputInvoice::Telegram(_) => self.star_packed(window, cx),
             _ => {}
@@ -1633,7 +1643,8 @@ mod tests {
         let other = bill(19900, "RUB", 7).other.replace('\u{a0}', " ");
         assert!(other.contains("299 ₽") && other.contains("199 ₽"), "{other}");
         assert!(!bill(29900, "EUR", 7).other.is_empty());
-        // Nothing else is a giveaway.
+        // Nothing else is a giveaway, but it knows its box too.
+        assert_eq!(form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7).draft, 7);
         assert_eq!(form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7).giveaway(), None);
     }
 
