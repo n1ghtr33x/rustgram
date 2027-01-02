@@ -2,10 +2,7 @@
 //! Telegram shows it in the middle, without a bubble.
 
 use crate::kit::lang::{say, t, word};
-use tdlib_rs::{
-    enums::{MessageContent as Content, MessageSender},
-    types,
-};
+use tdlib_rs::enums::{MessageContent as Content, MessageSender};
 
 /// Who did it, and how to find out about the others.
 pub struct Scene<'a> {
@@ -271,6 +268,7 @@ pub fn words(content: &Content) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tdlib_rs::types;
 
     fn say(content: &Content, out: bool, channel: bool) -> Option<Event> {
         let names = |id| (id == 5).then(|| "Лена".to_string());
