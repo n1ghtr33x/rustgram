@@ -47,6 +47,9 @@ pub(super) struct Going {
     last: Instant,
     /// What was not a whole pixel yet
     rest: f32,
+    /// Whether the list moves, and the window has to be drawn again and again.
+    /// Near the press and at an end of the list it waits for the mouse.
+    pub moves: bool,
     /// Whether the window had the user when it began: it ends when the
     /// window loses the user.
     awake: bool,
@@ -60,7 +63,7 @@ fn speed(away: f32) -> f32 {
 impl Going {
     pub fn new(from: Point<Pixels>, window: &Window) -> Self {
         let now = Instant::now();
-        Self { from, pressed: Some(now), last: now, rest: 0., awake: window.is_window_active() }
+        Self { from, pressed: Some(now), last: now, rest: 0., moves: false, awake: window.is_window_active() }
     }
 
     /// The button is let go. Returns whether it was the one that began it,
@@ -76,9 +79,11 @@ impl Going {
 
     /// By how many pixels the list goes in this frame
     pub fn step(&mut self, mouse: Pixels, now: Instant) -> f32 {
-        let past = now.duration_since(self.last).as_secs_f32().min(0.1);
-        self.last = now;
-        self.rest += speed((mouse - self.from.y).as_f32()) * past;
+        let speed = speed((mouse - self.from.y).as_f32());
+        // The time that it has stood does not count.
+        let past = if self.moves { now.duration_since(self.last).as_secs_f32().min(0.1) } else { 0. };
+        (self.last, self.moves) = (now, speed != 0.);
+        self.rest += speed * past;
         let whole = self.rest.trunc();
         self.rest -= whole;
         whole
@@ -128,9 +133,13 @@ mod tests {
         assert_eq!([speed(9000.), speed(-9000.)], [MOST, -MOST]);
         let begin = Instant::now();
         let from = point(px(50.), px(100.));
-        let mut going = Going { from, pressed: Some(begin), last: begin, rest: 0., awake: false };
+        let mut going = Going { from, pressed: Some(begin), last: begin, rest: 0., moves: false, awake: false };
+        let at = |ms| begin + Duration::from_millis(ms);
+        // Near the press nothing is drawn, and the wait makes no leap.
+        assert_eq!((going.step(px(103.), at(0)), going.moves), (0., false));
+        assert_eq!((going.step(px(107.), at(5000)), going.moves), (0., true));
         // A slow one goes a pixel now and then, and loses nothing.
-        let frames = (1..=50).map(|n| going.step(px(107.), begin + Duration::from_millis(10 * n)));
+        let frames = (1..=50).map(|n| going.step(px(107.), at(5000 + 10 * n)));
         assert!((frames.sum::<f32>() - 15.).abs() <= 1.);
         // A short press goes on, and only its own button is told of.
         assert_eq!([going.release(), going.release()], [(true, false), (false, false)]);

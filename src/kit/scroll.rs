@@ -92,13 +92,20 @@ impl Source {
         }
     }
 
-    fn scroll_by(&self, by: f32) {
+    /// Returns whether the list could go there at all.
+    fn scroll_by(&self, by: f32) -> bool {
         match self {
             Self::Div(_) => {
                 let (top, most) = self.place();
-                self.scroll_to((top + by).clamp(0., most.max(0.)));
+                let to = (top + by).clamp(0., most.max(0.));
+                self.scroll_to(to);
+                to != top
             }
-            Self::List(list) => scroll_list(list, px(by)),
+            Self::List(list) => {
+                let before = list.logical_scroll_top();
+                scroll_list(list, px(by));
+                list.logical_scroll_top() != before
+            }
         }
     }
 }
@@ -420,7 +427,8 @@ impl RenderOnce for Bar {
                         if came {
                             state.borrow_mut().sight.awake = Some(Instant::now());
                         }
-                        if came || before != (over, over && bar.contains(&event.position)) {
+                        let going = state.borrow().going.is_some();
+                        if going || came || before != (over, over && bar.contains(&event.position)) {
                             window.refresh();
                         }
                     }
@@ -464,14 +472,14 @@ impl RenderOnce for Bar {
                     let mouse = window.mouse_position().y;
                     let by = going.step(mouse, now);
                     if by != 0. {
-                        source.scroll_by(by);
+                        going.moves = source.scroll_by(by);
                         if let Some(told) = told {
                             window.defer(cx, move |window, cx| told(&(), window, cx));
                         }
                     }
                     going.draw(mouse, window);
                     window.set_cursor_style(CursorStyle::ResizeUpDown, &list);
-                    moving = true;
+                    moving |= going.moves;
                 }
                 if edges {
                     let (above, d) = state.above.step(f32::from(top > 0.5), anim::FADE_WRAP_DURATION, now);
