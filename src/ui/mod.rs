@@ -317,6 +317,7 @@ pub struct Rustgram {
     pub stars: crate::stars::State,
     pub gifts: crate::gifts::State,
     pub premium: crate::premium::State,
+    pub business: crate::business::State,
     pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
@@ -628,6 +629,7 @@ impl Rustgram {
             stars: Default::default(),
             gifts: Default::default(),
             premium: Default::default(),
+            business: Default::default(),
             talks: Default::default(),
             start_param: None,
             stories: Vec::new(),

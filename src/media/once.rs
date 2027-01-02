@@ -78,7 +78,7 @@ impl Rustgram {
         let view = window.viewport_size();
         let width = view.width.as_f32();
         let chat = self.chat(once.chat)?;
-        let context = self.plain_context(chat, width, window.scale_factor(), cx);
+        let context = self.plain_context(once.chat, width, window.scale_factor(), cx);
         let post = chat.kind == ChatKind::Channel;
         let sent = (message.out && !post).then_some(Tick::Sent);
         let element = if let Some(media) = &message.media {

@@ -681,6 +681,17 @@ impl Rustgram {
                 let what = if u.is_upload { t("lng_sr_chat_sending") } else { t("lng_sr_message_downloading") };
                 self.notify_user(say("own_is_slower_only_premium", &[("what", &what)]), cx);
             }
+            Update::ChatBusinessBotManageBar(told) => {
+                self.business_bar_told(told.chat_id, told.business_bot_manage_bar, cx)
+            }
+            Update::UserFullInfo(told) => {
+                self.business_full_told(told.user_id, &told.user_full_info, cx);
+                self.star_update(Update::UserFullInfo(told), cx)
+            }
+            Update::QuickReplyShortcut(_)
+            | Update::QuickReplyShortcutDeleted(_)
+            | Update::QuickReplyShortcuts(_)
+            | Update::QuickReplyShortcutMessages(_) => self.business_reply_told(update, cx),
             Update::GiftAuctionState(u) => self.gift_auction_changed(u.state, cx),
             update => self.star_update(update, cx),
         }
@@ -731,6 +742,7 @@ impl Rustgram {
         chat.timer = raw.message_auto_delete_time;
         chat.subscribed = self.chat_list.paid.contains(&raw.id);
         chat.requests = raw.pending_join_requests.as_ref().map_or(0, |asks| asks.total_count);
+        self.business_bar_told(raw.id, raw.business_bot_manage_bar.clone(), cx);
         let bar = raw.action_bar.as_ref();
         chat.offer = bar.and_then(|bar| crate::people::strangers::Offer::new(bar, kind));
         chat.unread = raw.unread_count;

@@ -494,7 +494,8 @@ impl Message {
 
     /// The time in the corner.
     pub fn stamp(&self) -> String {
-        let time = clock(self.date);
+        // A message that was not sent to anybody yet: a quick reply
+        let time = if self.date == 0 { String::new() } else { clock(self.date) };
         let time = if self.edited != 0 { say("own_edited_2", &[("time", &time)]) } else { time };
         let time = match self.signature.as_str() {
             "" => time,
