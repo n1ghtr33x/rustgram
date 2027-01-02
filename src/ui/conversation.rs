@@ -57,6 +57,9 @@ fn bare_row(
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
+    if more.shaken == Some(message.id) {
+        return div().w_full().opacity(0.).child(shown).into_any_element();
+    }
     if let Some(start) = row_cx.leaving.get(&message.id) {
         let (shown, pace): (_, anim::Pace) = match more.dusty.get(&message.id) {
             Some(ms) => (div().w_full().opacity(0.).child(shown).into_any_element(), (*ms, anim::half_sine)),
@@ -231,6 +234,7 @@ impl Rustgram {
             counts: shown.counts.clone(),
             flights: self.flights_now(written),
             dusty: self.dust_gone(window),
+            shaken: self.shaken(window),
             pair: self.reaction_pair(chat),
             faces: self.reacted_faces(cx),
             raffles: self.raffle_words(cx),
@@ -610,6 +614,7 @@ impl Rustgram {
                 .child(settle)
                 .child(self.bar.shown.sending.presses())
                 .child(self.dust_layer(cx))
+                .child(self.shake_layer(cx))
                 .child(self.fireworks_layer(cx))
                 .child(self.chosen_sweeper(covered, cx))
                 .children(self.faces_layer(cx))
