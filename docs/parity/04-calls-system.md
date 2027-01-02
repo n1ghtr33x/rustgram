@@ -234,7 +234,7 @@
 | Индикатор «Соединение…» с отсчётом, «Повторить сейчас» и входом в прокси | window/window_connecting_widget.cpp:462; window/window_connecting_widget.cpp:483 | ui/chat_list.rs:1105; app/tray.rs:856 | частично | «Повторить» рядом со словами есть, вход в прокси есть; отсчёт секунд невозможен: в TDLib 1.8.61 ConnectionState не несёт времени следующей попытки (api.tl:9025-9036, updateConnectionState api.tl:10015) | – | повседневное |
 | Вопрос перед выходом, если идёт отправка, загрузка или экспорт | core/application.cpp:1237 | app/tray.rs:892 | есть | – | – | редкое |
 | Сообщения читаются, только когда окно на виду и активно | mainwindow.cpp:609 | app/notify.rs:633 | есть | – | – | повседневное |
-| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | media/once.rs:70; bots/pay.rs:648 | есть | Закрыто то же, что у эталона на Windows: просмотр, слой одноразового и форма карты; главное окно эталон там не закрывает (platform/win/specific_win.cpp:509-512) | – | редкое |
+| Защита окна от снимков экрана | platform/win/specific_win.cpp:514; core/core_screenshot_protection.cpp:19 | media/once.rs:70; bots/pay.rs:683 | есть | Закрыто то же, что у эталона на Windows: просмотр, слой одноразового и форма карты; главное окно эталон там не закрывает (platform/win/specific_win.cpp:509-512) | – | редкое |
 
 ## Системная интеграция Windows
 
@@ -245,7 +245,7 @@
 | Запуск свёрнутым в трей | settings/sections/settings_advanced.cpp:721; core/launcher.cpp:608 | app/tray.rs:466; main.rs:112 | есть | – | – | повседневное |
 | Протокол tg:// зарегистрирован в Windows | core/application.cpp:2266; core/application.cpp:508 | app/protocol.rs:75; app/protocol.rs:105; app/protocol.rs:184 | есть | – | – | повседневное |
 | Ссылка в аргументах запуска передаётся работающей копии | core/sandbox.cpp:400; core/application.cpp:1278 | app/outside.rs:37; app/outside.rs:63; app/tray.rs:113; app/tray.rs:167; main.rs:71 | есть | – | – | повседневное |
-| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:170 | частично | Нет passport, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
+| Разбор ссылок tg:// и t.me внутри программы | core/local_url_handlers.cpp:1871 | telegram/requests.rs:647; telegram/deep.rs:50; telegram/deep.rs:176 | частично | Нет passport, premium_offer, stars, ton, nft, oauth. Невозможная часть (нет в TDLib 1.8.61): темы addtheme (api.tl:8757 «TDLib has no theme support yet»), о них говорит окошко | S | повседневное |
 | Один экземпляр программы | core/sandbox.cpp:127; core/sandbox.cpp:386 | app/tray.rs:104; app/tray.rs:167 | есть | – | – | повседневное |
 | Ключ запуска «выйти» для работающей копии | core/launcher.cpp:609; core/sandbox.cpp:223 | main.rs:57; app/tray.rs:172 | есть | – | – | редкое |
 | Ключи -workdir (несколько установок) и -scale | core/launcher.cpp:610; core/launcher.cpp:612 | app/home.rs:25, 66; telegram/td/mod.rs:73; app/restart.rs; app/tray.rs:134, 153; app/taskbar.rs; kit/scale.rs:62 | есть | – | – | редкое |
@@ -264,7 +264,7 @@
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
 | Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | ui/message_menu.rs:364; app/files.rs:51 | частично | Вместо своего списка программ сразу открывается окно выбора Windows, в эталоне это запасной путь | S | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
-| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:74, 100, 149, 163; app/tray.rs:742; main.rs; kit/boxes.rs:1058 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
+| Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:74, 100, 149, 163; app/tray.rs:742; main.rs; kit/boxes.rs:1064 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
 
 ## Прокси и соединение
 

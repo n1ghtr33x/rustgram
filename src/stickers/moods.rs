@@ -103,14 +103,18 @@ fn field_at(left: f32, words: f32) -> (f32, f32) {
 }
 
 /// The picture of a mood in a colour
-fn tint(path: &Path, color: [u8; 4], side: u32) -> Option<Arc<RenderImage>> {
+pub fn tint(path: &Path, color: [u8; 4], side: u32) -> Option<Arc<RenderImage>> {
     let read = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let mut picture = read.resize(side, side, FilterType::Triangle).to_rgba8();
+    Some(dyed(read.resize(side, side, FilterType::Triangle).to_rgba8(), color))
+}
+
+/// Everything that is seen of a picture, in one colour
+pub fn dyed(mut picture: image::RgbaImage, color: [u8; 4]) -> Arc<RenderImage> {
     for pixel in picture.pixels_mut() {
         // GPUI expects BGRA.
         pixel.0 = [color[2], color[1], color[0], (pixel[3] as u32 * color[3] as u32 / 255) as u8];
     }
-    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+    Arc::new(RenderImage::new(vec![Frame::new(picture)]))
 }
 
 /// The moods of the made-up chats

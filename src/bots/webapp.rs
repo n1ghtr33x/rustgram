@@ -473,6 +473,8 @@ impl Rustgram {
         }
         self.bots.serial += 1;
         let serial = self.bots.serial;
+        // Another bank may ask before this page is closed.
+        let bank = matches!(kind, Kind::Check).then(|| self.stars.verify.clone()).flatten();
         let folder = data_folder(self.td.is_none(), self.number);
         let back = number(c("windowBg"));
         let bot = launch.as_ref().map(|launch| launch.bot);
@@ -563,7 +565,7 @@ impl Rustgram {
             AsyncApp::update(cx, |cx| panel::close(panel_window, cx));
             if kind == Kind::Check && !crate::app::lock::on() {
                 let _ = this.update(cx, |this, cx| {
-                    this.stars.verify = None;
+                    this.stars.verify.take_if(|url| bank.as_ref() == Some(url));
                     this.boosters_verified(cx);
                 });
             }

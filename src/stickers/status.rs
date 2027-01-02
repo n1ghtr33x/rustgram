@@ -43,6 +43,8 @@ const HOUR: i64 = 3600;
 pub struct Statuses {
     /// What Telegram offers; nothing while it loads
     offered: Option<Vec<StickerItem>>,
+    /// The own gifts that can be worn: they come first among what is offered.
+    gifts: Vec<types::EmojiStatusTypeUpgradedGift>,
     pub find: Entity<TextInput>,
     query: String,
     /// What the words have found, or nothing while it is looked for
@@ -88,14 +90,24 @@ impl Rustgram {
         let list = ListState::new(0, ListAlignment::Top, px(200.));
         let client = self.client();
         // More than one row, to have something to choose from in the made-up chats
-        let offered = client.is_none().then(|| made_up_custom().into_iter().cycle().take(12).collect());
-        let statuses = Statuses { offered, find, query: String::new(), found: None, list };
+        let offered: Option<Vec<StickerItem>> = client.is_none().then(|| made_up_custom().into_iter().cycle().take(12).collect());
+        let first = offered.as_ref().and_then(|items| items.first());
+        let gifts = first.map(|item| crate::gifts::demo::status(item.custom)).into_iter().collect();
+        let statuses = Statuses { offered, gifts, find, query: String::new(), found: None, list };
         self.ask(Dialog::Status(statuses), window, cx);
         // The user's own sets are those of the panel.
         self.panel_load(cx);
         let Some(client) = client else { return };
         cx.spawn(async move |this, cx| {
-            let mut ids: Vec<i64> = Vec::new();
+            let gifts = functions::get_upgraded_gift_emoji_statuses(client).await;
+            let gifts = gifts.map_or(Vec::new(), |EmojiStatuses::EmojiStatuses(found)| {
+                let gift = |status: types::EmojiStatus| match status.r#type {
+                    EmojiStatusType::UpgradedGift(gift) => Some(gift),
+                    EmojiStatusType::CustomEmoji(_) => None,
+                };
+                found.emoji_statuses.into_iter().filter_map(gift).collect()
+            });
+            let mut ids: Vec<i64> = gifts.iter().map(|gift: &types::EmojiStatusTypeUpgradedGift| gift.model_custom_emoji_id).collect();
             if let Ok(EmojiStatuses::EmojiStatuses(found)) = functions::get_recent_emoji_statuses(client).await {
                 ids.extend(found.emoji_statuses.iter().filter_map(|status| match &status.r#type {
                     EmojiStatusType::CustomEmoji(emoji) => Some(emoji.custom_emoji_id),
@@ -114,7 +126,7 @@ impl Rustgram {
             let items = custom_items(&ids, client).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(statuses) = this.statuses() {
-                    statuses.offered = Some(items);
+                    (statuses.offered, statuses.gifts) = (Some(items), gifts);
                 }
                 cx.notify();
             });
@@ -260,6 +272,7 @@ impl Rustgram {
         let (packs, files, view) = (self.panel.packs.clone(), self.files.clone(), cx.weak_entity());
         let motions = self.motions.of(crate::media::power::EMOJI_PANEL);
         let bar = crate::kit::scroll::list_bar(&statuses.list).solid().edges();
+        let gifts = statuses.gifts.clone();
         let rows = list(statuses.list.clone(), move |ix, _, cx| {
             want(rows.get(ix), &files, &view, cx);
             let items = match &rows[ix] {
@@ -273,9 +286,15 @@ impl Rustgram {
             let cells = items.iter().enumerate().map(|(column, item)| {
                 let (id, side) = (item.custom, (WIDE / EMOJI_COLUMNS as f32, ROW));
                 let [view, asked] = [(); 2].map(|_| view.clone());
+                let gift = gifts.iter().find(|gift| gift.model_custom_emoji_id == id).cloned();
+                let worn = gift.is_some();
                 custom_cell(("status", ix * EMOJI_COLUMNS + column), item, side, scale, (&files, &motions), &view)
                     .when(now == Some(id), |el| el.bg(c("windowBgOver")))
                     .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                        // A gift stays until it is taken off.
+                        if worn {
+                            return;
+                        }
                         let _ = asked.update(cx, |this, cx| {
                             this.sets.menu = Some((Menu::Status(id), event.position));
                             cx.notify();
@@ -285,7 +304,9 @@ impl Rustgram {
                         let _ = view.update(cx, |this, cx| {
                             if !this.panel_looked() {
                                 this.close_dialog(window, cx);
-                                this.put_status(Some(id), 0, cx);
+                                let Some(gift) = gift.clone() else { return this.put_status(Some(id), 0, cx) };
+                                let words = tf("lng_gift_wear_start_toast", &[("name", &gift.gift_title)]);
+                                this.gift_put_status(this.me, Some(gift), words, cx);
                             }
                         });
                     })

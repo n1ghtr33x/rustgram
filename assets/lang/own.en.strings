@@ -1407,6 +1407,10 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_star_card_failed" = "The card was not checked: the payment service did not answer. Nothing was charged.";
 "own_star_dice" = "Dice game";
 "own_star_gift_details" = "Gift details removed";
+"own_gift_is_gone" = "This gift is not there any more.";
+"own_gift_no_ton" = "There is not enough TON on your balance. You can add funds on Fragment.";
+"own_gift_unknown" = "The connection was lost, and it is not known how this ended. Check the gift before you try again.";
+"own_gift_collection_name" = "A name can have 1 to 12 characters.";
 "own_star_joined" = "You are subscribed to “{title}”";
 "own_star_messages_refunded" = "You refunded {total} for the messages";
 "own_star_needs_votes" = "The channel needs a higher level to switch ads off: there are not enough boosts yet.";
@@ -1450,6 +1454,9 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer, with all files that Telegram has downloaded, and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";
 "own_star_price_off" = "The price is off: only photos and videos can be sold, and a GIF only alone";
 "own_star_not_sold" = "Not sent: only photos and videos can be sold, and a GIF only alone";
+"own_gift_long_text" = "The message is too long: {count} characters at the most.";
+"own_gift_bid_stale" = "Your bid is another one now. Look at it once more.";
+"own_gift_number" = "Collectible gift #{index}";
 "own_premium_no_way" = "Telegram has not told how to subscribe. Try again later.";
 "own_premium_subscribe" = "Subscribe";
 "own_premium_goes_on" = "Your subscription goes on until the end of the year, and then renews itself. This is an example.";
@@ -1459,3 +1466,4 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_crash_title" = "Rustgram closed because of an error";
 "own_crash_about" = "The last run broke off. This is what the log on this computer says about it. It is sent nowhere, and no words of your chats are in it.";
 "own_workdir_failed" = "Could not open the folder of \"-workdir\": {folder}\n\n{error}\n\nThe program has not started, and the usual folder was left alone. If the path ends with \\ before the quote, take that backslash away.";
+"own_gift_no_price" = "Could not find out what the upgrade costs.";

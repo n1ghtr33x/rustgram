@@ -77,9 +77,9 @@
 | Трансляция геопозиции: статус «обновляется до…», остановка своей | history/view/media/history_view_location.cpp:36 | messages/places.rs:98, messages/about.rs:136 | есть | – | – | редкое |
 | Контакт карточкой с кнопками | history/view/media/history_view_contact.cpp:258 | messages/places.rs:253, 294, 348 | есть | – | – | повседневное |
 | Игра бота: картинка, описание, запуск | history/view/media/history_view_game.cpp:31 | telegram/td/content.rs:249, telegram/events.rs:278, messages/interact.rs:173 | есть | – | – | редкое |
-| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:282, stars/post.rs:154, bots/pay.rs:437 | есть | – | – | платное |
+| Счёт (invoice): карточка и оплата | history/view/media/history_view_invoice.cpp:48 | telegram/td/content.rs:282, stars/post.rs:154, bots/pay.rs:472 | есть | – | – | платное |
 | Розыгрыш и его итоги карточкой | history/view/media/history_view_giveaway.cpp:77, :223 | telegram/events.rs:298, telegram/td/content.rs:683 | частично | текст без оформления: нет стикера, списка каналов-ссылок, списка победителей | M | платное |
-| Подарки (звёзды, Premium, код, обычный и уникальный подарок) карточкой с кнопкой | history/view/media/history_view_premium_gift.cpp:70, history/view/media/history_view_unique_gift.cpp:98 | telegram/events.rs:180, telegram/td/content.rs:244, ui/bubble.rs:139 | частично | служебная строка и стикер; нет карточки с фоном, цены и кнопки «Посмотреть» (подробности у агента по подаркам) | M | платное |
+| Подарки (звёзды, Premium, код, обычный и уникальный подарок) карточкой с кнопкой | history/view/media/history_view_premium_gift.cpp:70, history/view/media/history_view_unique_gift.cpp:98 | gifts/card.rs:19, gifts/words.rs, telegram/td/content.rs | есть | – | – | платное |
 | Пересланная история и упоминание в истории | history/view/media/history_view_story_mention.cpp:42 | telegram/td/content.rs:545, stories/story.rs:144 | частично | упоминание в истории показано как обычная пересылка, без круглой карточки «вас упомянули» | S | редкое |
 | Личный звонок карточкой с кнопкой «перезвонить» | history/view/media/history_view_call.cpp:41 | calls/call.rs:306, telegram/td/content.rs:529 | есть | – | – | повседневное |
 | Групповой звонок и звонок по ссылке карточкой | history/history_item.cpp:7792 | telegram/td/content.rs:534 | есть | – | – | редкое |
@@ -125,7 +125,7 @@
 | Автоудаление, снимок экрана, тема и обои, голос за группу, «теперь в Telegram», сближение | history/history_item.cpp:6779, :6546, :6852, :7261, :6645, :6656 | telegram/events.rs:129 | есть | – | – | редкое |
 | Видеочат: запланирован, начат, завершён, приглашение | history/history_item.cpp:6714, :6761, :6848 | telegram/td/content.rs:472, telegram/events.rs:250 | есть | – | – | редкое |
 | Игры, оплата, возврат, данные мини-приложения, доступ бота, выбранные для бота люди | history/history_item.cpp:6493, :6501, :7286, :6953, :6569, :7092 | telegram/events.rs:168, telegram/events.rs:212, telegram/td/content.rs:490 | есть | – | – | редкое |
-| Платные сообщения (цена, возврат), предложенные посты, предложение купить подарок, подарок TON, приз-звёзды | history/history_item.cpp:7685, :7715, :7761, :7815, :7318, :7331 | stars/messages.rs:421 | частично | строки есть у всех восьми видов; у предложения купить подарок (messageUpgradedGiftPurchaseOffer) нет кнопок «принять» и «отклонить», у принятия и возврата предложенного поста нет ссылки на сам пост | S | платное |
+| Платные сообщения (цена, возврат), предложенные посты, предложение купить подарок, подарок TON, приз-звёзды | history/history_item.cpp:7685, :7715, :7761, :7815, :7318, :7331 | stars/messages.rs:421 | частично | строки есть у всех восьми видов, предложение купить подарок можно принять и отклонить (gifts/trade.rs:436); у принятия и возврата предложенного поста нет ссылки на сам пост | S | платное |
 | Telegram Passport: «данные отправлены» | history/history_item.cpp:6605 | — | нет | messagePassportDataSent не разбирается | S | редкое |
 
 ## Контекстное меню сообщения

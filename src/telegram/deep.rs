@@ -39,6 +39,10 @@ enum Place {
     GiftCode(String),
     Language(String),
     Wallpaper(String),
+    /// A collectible gift, by its name
+    Gift(String),
+    /// A gift that is sold by auction
+    Auction(String),
     /// What Telegram, or nobody here, can do with it
     Told(String),
     /// The account is to be kept, or a code for that has come.
@@ -118,6 +122,8 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MyProfilePage(_) => Place::Me,
         Kind::LanguagePack(link) => Place::Language(link.language_pack_id),
         Kind::Background(link) => Place::Wallpaper(link.background_name),
+        Kind::UpgradedGift(link) => Place::Gift(link.name),
+        Kind::GiftAuction(link) => Place::Auction(link.auction_id),
         Kind::PhoneNumberConfirmation(link) => match keep_account(link, client).await? {
             Some(step) => Place::Keep(step),
             None => Place::Told(t("lng_confirm_phone_link_invalid").into()),
@@ -209,6 +215,8 @@ impl Rustgram {
             Place::Me => self.open_profile(self.me, cx),
             Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
+            Place::Gift(name) => self.gift_open_link(name, window, cx),
+            Place::Auction(id) => self.gift_auction(id, 0, true, window, cx),
             Place::Keep(step) => self.ask_form(step, window, cx),
             Place::LoginCode(code) => self.code_came(&code, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
@@ -256,6 +264,7 @@ impl Rustgram {
             "giftcode" => Kind::PremiumGiftCode(types::InternalLinkTypePremiumGiftCode { code: either(said("slug")) }),
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
+            "nft" => Kind::UpgradedGift(types::InternalLinkTypeUpgradedGift { name: either(said("slug")) }),
             "login" => Kind::AuthenticationCode(types::InternalLinkTypeAuthenticationCode { code: said("code") }),
             "confirmphone" => {
                 let step = Step::PhoneCode { phone: format!("+{}", said("phone")), how: String::new(), keep: true };
@@ -343,6 +352,8 @@ mod tests {
         let link = types::InternalLinkTypeStarPurchase { star_count: 50, purpose: "subs".into() };
         assert!(matches!(now(Kind::StarPurchase(link)), Place::Stars(50)));
         assert!(matches!(now(Kind::RestorePurchases), Place::Unknown));
+        let link = types::InternalLinkTypeUpgradedGift { name: "SpaceCat-7".into() };
+        assert!(matches!(now(Kind::UpgradedGift(link)), Place::Gift(name) if name == "SpaceCat-7"));
         let link = types::InternalLinkTypeTheme { theme_name: "night".into() };
         assert!(matches!(now(Kind::Theme(link)), Place::Told(text) if !text.is_empty()));
         let link = types::InternalLinkTypeLanguagePack { language_pack_id: "en".into() };

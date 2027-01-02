@@ -200,6 +200,12 @@ pub fn bill(this: &Rustgram, invoice: InputInvoice, _: &mut Context<Rustgram>) -
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::JoinChat(_) }) => {
             crate::bots::pay::join_page(invoice.clone(), 0, "Закрытый канал", 250, 30 * DAY as i32)
         }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(pack) }) if pack.user_id != this.me => {
+            let months = tn("lng_premium_gift_duration_months", pack.month_count.into(), &[]);
+            let name = (pack.user_id, this.chat_name(pack.user_id));
+            let check = demo_checkout(invoice, t("lng_gift_premium_label"), &months, name);
+            Page::Invoice(Box::new(check))
+        }
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
             let (title, about) = (t("lng_premium_summary_title"), t("lng_premium_summary_user_about"));
             Page::Invoice(Box::new(demo_checkout(invoice, title, about, (0, "Telegram".into()))))

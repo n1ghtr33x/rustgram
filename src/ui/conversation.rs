@@ -809,6 +809,7 @@ impl Rustgram {
                         }))
                         .children(self.bell_button(scale, cx))
                         .children(self.later_button(scale, cx))
+                        .children(self.gift_button(scale, cx))
                         .when(has_commands && !has_text, |el| {
                             el.child(
                                 button("chat_input_bot_command", 40.).id("commands").on_click(

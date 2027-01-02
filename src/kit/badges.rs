@@ -48,6 +48,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let emoji = emoji_of(status);
+        self.gift_learn_worn(id, status);
         self.badges.entry(id).or_default().emoji = emoji;
         if let Some(emoji) = emoji {
             let kind = ReactionKind::Custom(emoji);
