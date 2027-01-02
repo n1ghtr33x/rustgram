@@ -5,6 +5,7 @@ use crate::kit::lang::say;
 use crate::{
     kit::boxes::Dialog,
     kit::lang::t,
+    settings::account::{Step, keep_account},
     telegram::requests::wait_for_chat,
     ui::Rustgram,
     telegram::written::Written,
@@ -38,6 +39,9 @@ enum Place {
     Wallpaper(String),
     /// What Telegram, or nobody here, can do with it
     Told(String),
+    /// The account is to be kept, or a code for that has come.
+    Keep(Step),
+    Code(String),
     /// Nothing that can be shown here
     Unknown,
 }
@@ -110,6 +114,11 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MyProfilePage(_) => Place::Me,
         Kind::LanguagePack(link) => Place::Language(link.language_pack_id),
         Kind::Background(link) => Place::Wallpaper(link.background_name),
+        Kind::PhoneNumberConfirmation(link) => match keep_account(link, client).await? {
+            Some(step) => Place::Keep(step),
+            None => Place::Told(t("lng_confirm_phone_link_invalid").into()),
+        },
+        Kind::AuthenticationCode(link) => Place::Code(link.code),
         // internalLinkTypeTheme: «TDLib has no theme support yet»
         Kind::Theme(_) => Place::Told(t("own_link_theme").into()),
         // HandleUnknown: Telegram knows what to say about links that came later.
@@ -194,6 +203,8 @@ impl Rustgram {
             Place::Me => self.open_profile(self.me, cx),
             Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
+            Place::Keep(step) => self.ask_form(step, window, cx),
+            Place::Code(code) => self.code_came(&code, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {
                 // Pages of Telegram's site and what is not supported here
@@ -217,7 +228,7 @@ impl Rustgram {
             "proxy" | "socks" => {
                 let r#type = enums::ProxyType::Mtproto(types::ProxyTypeMtproto { secret: said("secret") });
                 let proxy = types::Proxy { server: said("server"), port: said("port").parse().unwrap_or(0), r#type };
-                return self.ask(Dialog::UseProxy(proxy), window, cx);
+                return self.ask(Dialog::UseProxy(proxy.into()), window, cx);
             }
             "join" | "joinchat" => {
                 return self.demo_invite(either(said("invite")), window, cx);
@@ -237,6 +248,11 @@ impl Rustgram {
             }
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
+            "login" => Kind::AuthenticationCode(types::InternalLinkTypeAuthenticationCode { code: said("code") }),
+            "confirmphone" => {
+                let step = Step::PhoneCode { phone: format!("+{}", said("phone")), how: String::new(), keep: true };
+                return self.ask_form(step, window, cx);
+            }
             "addtheme" => Kind::Theme(types::InternalLinkTypeTheme { theme_name: either(said("slug")) }),
             "resolve" if query.contains("startapp") => {
                 return self.open_app_link(said("domain"), None, said("startapp"), hidden, window, cx);

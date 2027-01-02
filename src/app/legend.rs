@@ -8,7 +8,7 @@ use crate::{
     kit::icons::icon,
     kit::lang::t,
     kit::theme::c,
-    ui::{LINE, Rustgram, TITLE, measure},
+    ui::{LINE, Rustgram, title_height, measure},
 };
 use gpui::{AnyElement, Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px};
 
@@ -253,7 +253,7 @@ impl Rustgram {
         }
         let sections = sections(&cx.global::<Keys>().shortcuts);
         let view = window.viewport_size();
-        let (wide, high) = (view.width.as_f32(), view.height.as_f32() - TITLE);
+        let (wide, high) = (view.width.as_f32(), view.height.as_f32() - title_height());
         // parentResized: a narrow window is filled whole.
         let margin = if wide < 520. { 0. } else { 32. }; // keysLegendCompactWidth, keysLegendOuterMargin
         let most = |columns: f32| 2. * PADDING + columns * COLUMN.1 + (columns - 1.) * GAP;
@@ -370,7 +370,7 @@ impl Rustgram {
             .absolute()
             .inset_0()
             .occlude()
-            .pt(px(TITLE))
+            .pt(px(title_height()))
             .flex()
             .items_center()
             .justify_center()

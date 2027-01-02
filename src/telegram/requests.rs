@@ -768,7 +768,7 @@ impl Rustgram {
                 }
                 Ok(InternalLinkType::Proxy(link)) => {
                     let _ = this.update_in(cx, |this, window, cx| match link.proxy {
-                        Some(proxy) => this.ask(Dialog::UseProxy(proxy), window, cx),
+                        Some(proxy) => this.ask(Dialog::UseProxy(proxy.into()), window, cx),
                         None => this.notify_user(t("own_the_link_to_the").into(), cx),
                     });
                 }

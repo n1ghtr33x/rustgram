@@ -1099,6 +1099,15 @@ impl Rustgram {
         let (words, connecting) = self.chat_list.plate.unwrap_or_default();
         let proxy = self.chat_list.proxy;
         let said = connecting && !narrow && (self.chat_list.plate_over || words == "own_connection_waiting");
+        // connectingRetryLink. TDLib does not tell when it tries again
+        // (api.tl:9025-9036), so nothing counts the seconds.
+        let again = (!words.is_empty() && words != "own_connection_updating").then(|| {
+            let link = div().id("connection-again").mr(px(8.)).whitespace_nowrap().text_color(c("windowActiveTextFg"));
+            link.hover(|el| el.underline()).child(t("lng_reconnecting_try_now")).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.reconnect(cx);
+            }))
+        });
         let words = if words.is_empty() { "" } else { t(words) };
         // connectingProxyOn and connectingProxyOff
         let (sign, color) = if proxy { ("proxy_on", "windowBgActive") } else { ("proxy_off", "menuIconFg") };
@@ -1136,10 +1145,10 @@ impl Rustgram {
                 .when(connecting, |el| el.child(anim::infinite_radial("connecting", 20., 2., c("menuIconFg"))))
                 .when(wide > 0., |el| {
                     // connectingTextPadding.
-                    // ponytail: the words open to 200 at most, so shorter ones
+                    // ponytail: the words open to 300 at most, so shorter ones
                     // are there a little before the time is over.
                     let words = div().px(px(8.)).whitespace_nowrap().text_color(c("windowSubTextFg")).child(words);
-                    el.child(div().max_w(px(200. * wide)).overflow_hidden().child(words))
+                    el.child(div().max_w(px(300. * wide)).overflow_hidden().flex().child(words).children(again))
                 })
                 .child(slot(if connecting { 20. * wide } else { 20. }).child(sign))
         })

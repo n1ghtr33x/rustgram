@@ -2,14 +2,19 @@
 
 pub mod accounts;
 mod counter;
+pub mod carry_out;
+pub mod crash;
 pub mod entry;
+pub mod files;
 pub mod hello;
+pub mod home;
 pub mod hidden;
 pub mod keys;
 pub mod layout;
 pub mod legend;
 pub mod lock;
 pub mod login;
+pub mod native;
 pub mod notify;
 pub mod outside;
 pub mod passkey;
@@ -20,5 +25,6 @@ pub mod rooms;
 pub mod safety;
 pub mod switcher;
 mod system_notes;
+pub mod taskbar;
 pub mod tray;
 pub mod vault;

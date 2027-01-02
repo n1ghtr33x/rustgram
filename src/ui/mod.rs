@@ -60,6 +60,13 @@ pub use widgets::*;
 /// The family of the interface, which the user may change
 pub use crate::kit::theme::font::FONT;
 pub const TITLE: f32 = 24.; // windowTitleHeight
+
+/// How much of the window the bar at the top takes, which is not there when
+/// Windows draws the frame
+pub fn title_height() -> f32 {
+    if crate::app::native::framed() { 0. } else { TITLE }
+}
+
 pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight
 pub const LINE: f32 = 18.; // normalFont->height
@@ -950,7 +957,7 @@ impl Rustgram {
 
     /// The downloaded film, recording or file of a message of the open chat,
     /// if it may leave the program.
-    fn message_file(&self, message: &Message) -> Option<PathBuf> {
+    pub fn message_file(&self, message: &Message) -> Option<PathBuf> {
         let clip = message.media.as_ref().and_then(|media| media.clip.map(|clip| clip.file));
         let path = self.files.get(&clip.or(message.card.as_ref().map(|card| card.file))?)?;
         self.may_reveal(self.selected?, message, path).then(|| path.clone())

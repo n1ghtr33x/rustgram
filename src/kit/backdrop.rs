@@ -777,6 +777,30 @@ async fn compose(paper: &Paper, turn: u32, (w, h): (u32, u32), lines: Lines, svg
     }
 }
 
+/// ChatBackground::createCurrentImage: the wallpaper as one picture, for a theme
+/// that goes to others. Without a wallpaper it has the colour of the chats.
+pub async fn whole(paper: Option<Paper>, chats: u32, svg: SvgRenderer) -> Result<image::RgbImage> {
+    /// As large as most screens
+    const SIZE: (u32, u32) = (1920, 1440);
+    let paper = paper.unwrap_or_else(|| Paper { colors: vec![chats], ..Paper::default() });
+    let seen = match (&paper.picture, &paper.colors[..]) {
+        (Some(_), _) => compose(&paper, 0, SIZE, Lines::High, &svg).await?.0,
+        (None, [_, _, ..]) => {
+            let small = plain(&paper, 0);
+            let small = imageops::crop_imm(&small, 1, 1, PLAIN, PLAIN).to_image();
+            imageops::resize(&small, SIZE.1, SIZE.1, imageops::FilterType::Triangle)
+        }
+        (None, one) => {
+            let [r, g, b] = color(one.first().copied().unwrap_or(chats));
+            RgbaImage::from_pixel(512, 512, Rgba([b, g, r, 255]))
+        }
+    };
+    Ok(image::RgbImage::from_fn(seen.width(), seen.height(), |x, y| {
+        let [b, g, r, _] = seen.get_pixel(x, y).0;
+        image::Rgb([r, g, b])
+    }))
+}
+
 /// A wallpaper that was made for a place of some size, as it looked after
 /// `turn` sent messages. No picture means that it cannot be made.
 struct Made {

@@ -11,10 +11,16 @@ $app = Join-Path $root 'app'
 $exe = Join-Path $app 'Rustgram.exe'
 New-Item -ItemType Directory -Force $app | Out-Null
 # A running copy keeps its files locked.
+$again = 'Закройте Rustgram и запустите установку ещё раз.'
 $quit = Start-Process (Join-Path $from 'rustgram.exe') '--quit' -PassThru
-if (-not $quit.WaitForExit(30000) -or $quit.ExitCode -ne 0) { throw 'Закройте Rustgram и запустите установку ещё раз.' }
-Copy-Item (Join-Path $from 'rustgram.exe') $exe -Force
-Copy-Item (Join-Path $from '*.dll') $app -Force
+if (-not $quit.WaitForExit(30000) -or $quit.ExitCode -ne 0) { throw $again }
+# A copy with a folder of its own does not hear --quit, and keeps them too.
+try {
+    Copy-Item (Join-Path $from 'rustgram.exe') $exe -Force
+    Copy-Item (Join-Path $from '*.dll') $app -Force
+} catch {
+    throw $again
+}
 $shell = New-Object -ComObject WScript.Shell
 foreach ($place in 'Desktop', 'Programs') {
     $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Rustgram.lnk'))

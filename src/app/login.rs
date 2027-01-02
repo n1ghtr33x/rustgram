@@ -13,7 +13,7 @@ use crate::{
     kit::input::{self, Paste, TextInput},
     kit::lang::{say, t, tf},
     kit::theme::c,
-    ui::{Rustgram, TITLE, active_button, key_stop},
+    ui::{Rustgram, title_height, active_button, key_stop},
 };
 use gpui::{
     AnimationExt, AnyElement, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
@@ -683,7 +683,7 @@ impl Rustgram {
     fn intro_page(&mut self, page: Login, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let scale = window.scale_factor();
         let area = window.viewport_size();
-        let (width, height) = (area.width.as_f32(), area.height.as_f32() - TITLE);
+        let (width, height) = (area.width.as_f32(), area.height.as_f32() - title_height());
         let leaving = self.intro.follow(&page, Instant::now());
         if leaving.is_some() {
             window.request_animation_frame();
@@ -802,6 +802,8 @@ impl Rustgram {
             .children((cover_shown > 0.).then(|| cover(width, cover_shown, !covered(&page), scale)))
             .children(steps)
             .child(next)
+            // introNextButton is 42 high, and the link stands its own height below.
+            .children((foot.is_none() && label.is_some()).then(|| self.interface_offer(next_top + 266. + 42. + 18., cx)).flatten())
             .children(foot)
             .children(back.map(|back| key_stop(back, "windowBgOver")))
             .children(settings)

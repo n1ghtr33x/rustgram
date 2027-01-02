@@ -504,7 +504,7 @@ impl Shell {
                 .font_family(crate::ui::FONT)
                 .text_size(px(13.))
                 .text_color(c("windowFg"))
-                .child(title_bar(window, scale))
+                .children((crate::ui::title_height() > 0.).then(|| title_bar(window, scale)))
                 .child(page),
         )
     }

@@ -7,7 +7,7 @@ use crate::{
     kit::anim::{self, Run},
     kit::theme::c,
     media::{playback::paint_arc, player_bar},
-    ui::{Rustgram, TITLE},
+    ui::{Rustgram, title_height},
 };
 use gpui::{
     AnyElement, BoxShadow, Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -230,7 +230,7 @@ impl Rustgram {
             }
         } else if !single {
             let main = self.columns(window).1;
-            columns.push((2, [whole.x - main, TITLE + player_bar::HEIGHT, whole.x, whole.y]));
+            columns.push((2, [whole.x - main, title_height() + player_bar::HEIGHT, whole.x, whole.y]));
         }
         columns
     }

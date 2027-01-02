@@ -60,6 +60,7 @@ fn main() {
         std::process::exit(if tray::finish_other() { 0 } else { 1 });
     }
     restart::wait();
+    app::home::ready();
     if log::set_logger(&Warnings).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }
@@ -97,6 +98,7 @@ fn main() {
             .expect("bundled fonts are valid");
         // A family in the settings that Windows does not have is not written in.
         kit::theme::font::learn(cx.text_system().all_font_names());
+        app::taskbar::introduce(cx);
         app::keys::bind(cx);
         // windowDefaultWidth/Height and windowMinWidth/Height
         let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
@@ -207,6 +209,9 @@ fn main() {
                     shell.start_tray(window, cx);
                 }
                 shell.start_lock(window, cx);
+                // `--crashed` shows what is told after a run that has broken off.
+                let made_up = demo.is_some() && said("--crashed");
+                shell.view().clone().update(cx, |app, cx| app.tell_crash(made_up, window, cx));
                 shell.follow_outside(window, cx);
                 shell
             })
@@ -222,6 +227,8 @@ fn main() {
         } else {
             opened.detach_and_log_err(cx);
         }
+        // When Windows ends its session, nothing after `run` is reached.
+        cx.on_app_quit(|_| async { app::crash::ended() }).detach();
         // Notifications have windows too, and they come and go.
         cx.on_window_closed(|cx, _| {
             let main = |window: gpui::AnyWindowHandle| window.downcast::<accounts::Shell>().is_some();
@@ -234,4 +241,5 @@ fn main() {
             cx.activate(true);
         }
     });
+    app::crash::ended();
 }
