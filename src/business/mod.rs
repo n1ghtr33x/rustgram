@@ -403,6 +403,10 @@ impl Rustgram {
             }
         }
         self.business_auto_follow();
+        // The messages of the page may be another quick reply now.
+        if matches!(open, Area::Reply(_)) && !self.business_can_write() {
+            self.business_reply_begin(cx);
+        }
         if area == Area::Hours {
             self.business_zones(cx);
         }

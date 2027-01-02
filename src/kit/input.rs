@@ -787,7 +787,7 @@ impl TextInput {
         }
     }
 
-    fn erase(&mut self, part: Range<usize>, cx: &mut Context<Self>) {
+    pub fn erase(&mut self, part: Range<usize>, cx: &mut Context<Self>) {
         self.edit(part, &Written::default(), Step::Alone, cx);
     }
 

@@ -233,6 +233,15 @@ impl Rustgram {
         chat.is_some_and(|chat| chat.peer != self.me && self.people.get(&chat.peer).is_some_and(|person| !person.bot))
     }
 
+    /// The quick replies have come, or have changed, while a name is written after `/`.
+    pub fn hints_of_replies(&mut self, cx: &mut Context<Self>) {
+        let field = self.composer.read(cx);
+        let asked = field.cursor_alone().and_then(|cursor| asked(field.text(), cursor));
+        if asked.is_some_and(|(_, sign, _)| sign == '/') {
+            self.update_hints(cx);
+        }
+    }
+
     /// The commands of all the bots of a group.
     fn look_commands(&mut self, chat: i64, part: Range<usize>, query: String, cx: &mut Context<Self>) {
         if let Some(known) = self.hints.bots.get(&chat) {
@@ -539,7 +548,8 @@ impl Rustgram {
         }
         let (text, user) = match hint {
             Hint::Command { bot, name, .. } if !write => {
-                self.composer.update(cx, |field, cx| field.take(cx));
+                // What follows the command stays: FieldAutocomplete::botCommandChosen.
+                self.composer.update(cx, |field, cx| field.erase(part, cx));
                 self.send_plain(self.command_of(bot, &name), cx);
                 cx.notify();
                 return true;
@@ -547,7 +557,7 @@ impl Rustgram {
             Hint::Command { bot, name, .. } => (self.command_of(bot, &name), None),
             Hint::Reply(Some((_, name, _))) if write => (format!("/{name}"), None),
             Hint::Reply(reply) => {
-                self.take_reply_hint(reply, cx);
+                self.take_reply_hint(reply, part, cx);
                 cx.notify();
                 return true;
             }
@@ -569,8 +579,9 @@ impl Rustgram {
         true
     }
 
-    /// processShortcut: the messages go to the open chat at once.
-    fn take_reply_hint(&mut self, reply: Option<(i32, String, i32)>, cx: &mut Context<Self>) {
+    /// processShortcut: the messages go to the open chat at once. Only the name
+    /// leaves the field, and the rest of what is written there stays.
+    fn take_reply_hint(&mut self, reply: Option<(i32, String, i32)>, part: Range<usize>, cx: &mut Context<Self>) {
         let Some((id, ..)) = reply else {
             return self.star_with_window(cx, |this, window, cx| {
                 this.open_settings(window, cx);
@@ -581,7 +592,7 @@ impl Rustgram {
             return self.premium_needed("business", t("lng_business_about_quick_replies").into(), cx);
         }
         let Some(chat) = self.selected else { return };
-        self.composer.update(cx, |field, cx| field.take(cx));
+        self.composer.update(cx, |field, cx| field.erase(part, cx));
         self.business_reply_to(chat, id, cx);
     }
 

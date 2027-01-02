@@ -235,6 +235,8 @@ impl Rustgram {
         if let Some(id) = to {
             self.want_speakers(id, cx);
             self.want_slow(id, cx);
+            // They have to be there before the first `/`.
+            self.business_want_replies(cx);
         }
         self.cancel_recording(cx);
         self.cancel_edit(cx);

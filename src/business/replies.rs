@@ -188,6 +188,22 @@ struct Writing {
     field: Entity<TextInput>,
     /// The message that is changed
     editing: Option<i64>,
+    /// What was being written before that. It comes back afterwards.
+    kept: Written,
+}
+
+/// What stands in the field, the message that is changed there, and what was
+/// being written before that
+type Desk = (Written, Option<i64>, Written);
+
+/// Telegram has not taken `text`, which was to be a new message or a changed
+/// one. It comes back, and so does everything that is written by now.
+fn given_back(text: Written, editing: Option<i64>, (now, changing, kept): Desk) -> Desk {
+    match (editing, changing) {
+        (_, Some(_)) => (now, changing, text.over(&kept)),
+        (None, None) => (text.over(&now), None, kept),
+        (Some(_), None) => (text, editing, now),
+    }
 }
 
 #[derive(Default)]
@@ -217,13 +233,27 @@ impl Replies {
     }
 
     fn told(&mut self, shortcut: &types::QuickReplyShortcut) {
-        let (id, name, count) = (shortcut.id, shortcut.name.clone(), shortcut.message_count);
+        let (id, count) = (shortcut.id, shortcut.message_count);
+        self.renamed(id, &shortcut.name);
         match self.list.iter_mut().find(|reply| reply.id == id) {
-            Some(reply) => (reply.name, reply.count) = (name, count),
+            Some(reply) => reply.count = count,
             None => {
-                self.list.push(Reply { id, name, count, items: None });
+                self.list.push(Reply { id, name: shortcut.name.clone(), count, items: None });
                 self.list.sort_by_key(|reply| reply.id);
             }
+        }
+    }
+
+    /// The open page and what is written there go along with the name. The
+    /// update tells of it before the request has its answer.
+    fn renamed(&mut self, id: i32, name: &str) {
+        let Some(reply) = self.list.iter_mut().find(|reply| reply.id == id && reply.name != name) else { return };
+        let old = std::mem::replace(&mut reply.name, name.into());
+        if let Some(writing) = self.writing.remove(&old) {
+            self.writing.insert(name.into(), writing);
+        }
+        if self.open == old {
+            self.open = name.into();
         }
     }
 
@@ -290,6 +320,7 @@ impl Rustgram {
             _ => return,
         }
         self.business_auto_follow();
+        self.hints_of_replies(cx);
         // Its messages are wanted as soon as the first one has made it.
         self.business_want_items(cx);
         cx.notify();
@@ -344,6 +375,11 @@ impl Rustgram {
         }
     }
 
+    /// Whether the open page has its field
+    pub fn business_can_write(&self) -> bool {
+        self.business_writing().is_some()
+    }
+
     /// How many messages there are to send
     pub fn business_reply_count(&self, kind: Kind) -> i32 {
         self.business_reply_of(kind).map_or(0, |reply| reply.count)
@@ -391,7 +427,7 @@ impl Rustgram {
                 _ => cx.notify(),
             })
             .detach();
-            place.insert(Writing { field, editing: None });
+            place.insert(Writing { field, editing: None, kept: Written::default() });
         }
         let pictures: Vec<_> = self.business_reply_open().iter().flat_map(|reply| reply.items.iter().flatten()).filter_map(|item| item.content.clone()).collect();
         for content in pictures {
@@ -438,29 +474,45 @@ impl Rustgram {
         self.business_reply_edit(id, content, text, cx);
     }
 
-    /// Ends the changing of a message. `clear` empties the field too.
-    fn business_edit_ends(&mut self, clear: bool, cx: &mut Context<Self>) {
+    /// A message is changed in the field. What was being written there waits.
+    fn business_edit_begins(&mut self, id: i64, words: &Written, cx: &mut Context<Self>) -> Option<Entity<TextInput>> {
+        let name = self.business_reply_name()?;
+        let writing = self.business.replies.writing.get_mut(&name)?;
+        if writing.editing.replace(id).is_none() {
+            writing.kept = writing.field.read(cx).written();
+        }
+        let field = writing.field.clone();
+        field.update(cx, |field, cx| field.put(words, cx));
+        Some(field)
+    }
+
+    /// Ends the changing of a message. With `done` its words are not wanted in
+    /// the field any more.
+    fn business_edit_ends(&mut self, done: bool, cx: &mut Context<Self>) {
         let Some(name) = self.business_reply_name() else { return };
         let Some(writing) = self.business.replies.writing.get_mut(&name) else { return };
         writing.editing = None;
-        if clear {
-            writing.field.clone().update(cx, |field, cx| field.take(cx));
-        }
+        let (kept, field) = (std::mem::take(&mut writing.kept), writing.field.clone());
+        let text = if done { kept } else { kept.over(&field.read(cx).written()) };
+        field.update(cx, |field, cx| field.put(&text, cx));
         cx.notify();
     }
 
     /// What was written comes back to its field when Telegram has not taken it.
-    fn business_give_back(&mut self, name: &str, text: Written, editing: Option<i64>, cx: &mut Context<Self>) {
-        let Some(writing) = self.business.replies.writing.get_mut(name) else { return };
-        if writing.field.read(cx).text().is_empty() {
-            writing.editing = editing;
-            writing.field.clone().update(cx, |field, cx| field.put(&text, cx));
+    /// The reply may have got another name meanwhile.
+    fn business_give_back(&mut self, field: &Entity<TextInput>, text: Written, editing: Option<i64>, cx: &mut Context<Self>) {
+        let Some(writing) = self.business.replies.writing.values_mut().find(|writing| writing.field == *field) else { return };
+        let now = field.read(cx).written();
+        let (text, editing, kept) = given_back(text, editing, (now.clone(), writing.editing, std::mem::take(&mut writing.kept)));
+        (writing.editing, writing.kept) = (editing, kept);
+        if text != now {
+            field.update(cx, |field, cx| field.put(&text, cx));
         }
     }
 
     fn business_reply_edit(&mut self, message: i64, content: MessageContent, text: Written, cx: &mut Context<Self>) {
-        let Some(reply) = self.business_reply_open() else { return };
-        let (id, name) = (reply.id, reply.name.clone());
+        let (Some(reply), Some(Writing { field, .. })) = (self.business_reply_open(), self.business_writing()) else { return };
+        let id = reply.id;
         let Some(client) = self.client() else {
             let list = &mut self.business.replies.list;
             let items = list.iter_mut().filter(|reply| reply.id == id).flat_map(|reply| reply.items.iter_mut().flatten());
@@ -477,7 +529,7 @@ impl Rustgram {
             let Some(new) = rewritten(&content, words) else { return };
             if let Err(error) = functions::edit_quick_reply_message(id, message, new, client).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.business_give_back(&name, text, Some(message), cx);
+                    this.business_give_back(&field, text, Some(message), cx);
                     this.notify_user(explained(&error), cx);
                 });
             }
@@ -502,6 +554,7 @@ impl Rustgram {
             }
             return true;
         };
+        let back = text.zip(self.business_writing().map(|writing| writing.field));
         cx.spawn(async move |this, cx| {
             for mut part in parts {
                 if let [InputMessageContent::InputMessageText(content)] = &mut part[..] {
@@ -513,8 +566,8 @@ impl Rustgram {
                 };
                 if let Err(error) = result {
                     let _ = this.update(cx, |this, cx| {
-                        if let Some(text) = text {
-                            this.business_give_back(&name, text, None, cx);
+                        if let Some((text, field)) = back {
+                            this.business_give_back(&field, text, None, cx);
                         }
                         this.notify_user(explained(&error), cx);
                     });
@@ -744,15 +797,7 @@ impl Rustgram {
     }
 
     fn business_renamed(&mut self, id: i32, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let replies = &mut self.business.replies;
-        let Some(reply) = replies.list.iter_mut().find(|reply| reply.id == id) else { return };
-        let old = std::mem::replace(&mut reply.name, name.clone());
-        if let Some(writing) = replies.writing.remove(&old) {
-            replies.writing.insert(name.clone(), writing);
-        }
-        if replies.open == old {
-            replies.open = name;
-        }
+        self.business.replies.renamed(id, &name);
         if matches!(self.business_ask(), Some(Ask::Name { old: Some(other), .. }) if *other == id) {
             self.close_dialog(window, cx);
         }
@@ -765,12 +810,16 @@ impl Rustgram {
             self.business.replies.list.retain(|reply| reply.id != id);
             return self.turn_to(Page::Business(Area::Replies), window, cx);
         };
+        // The update takes it from the list before the request has its answer.
+        let name = self.business.replies.list.iter().find(|reply| reply.id == id).map(|reply| reply.name.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result = functions::delete_quick_reply_shortcut(id, client).await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(()) => {
                     this.business.replies.list.retain(|reply| reply.id != id);
-                    if this.business_area() == Some(Area::Reply(Kind::Own)) {
+                    // Another one may be open by now.
+                    let open = Some(&this.business.replies.open) == name.as_ref();
+                    if open && this.business_area() == Some(Area::Reply(Kind::Own)) {
                         this.turn_to(Page::Business(Area::Replies), window, cx);
                     }
                 }
@@ -851,7 +900,7 @@ impl Rustgram {
 
     /// The field under the messages, and how high it is
     pub fn business_reply_foot(&self, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
-        let Writing { field, editing } = self.business_writing()?;
+        let Writing { field, editing, .. } = self.business_writing()?;
         let has_text = !field.read(cx).text().trim().is_empty();
         let button = |id: &'static str, sign: &'static str, color: &'static str| {
             div()
@@ -933,11 +982,7 @@ impl Rustgram {
         rows.extend(words.map(|words| {
             menu_item("business-message-edit", "menu_edit", edit, scale).on_click(cx.listener(move |this, _, window, cx| {
                 this.business_menu_shut(cx);
-                let Some(name) = this.business_reply_name() else { return };
-                let Some(writing) = this.business.replies.writing.get_mut(&name) else { return };
-                writing.editing = Some(id);
-                let field = writing.field.clone();
-                field.update(cx, |field, cx| field.put(&words, cx));
+                let Some(field) = this.business_edit_begins(id, &words, cx) else { return };
                 window.focus(&gpui::Focusable::focus_handle(&field, cx), cx);
             }))
         }));
@@ -1045,6 +1090,34 @@ mod tests {
         let of = |id| replies.of(id, "hello").map(|reply| reply.id);
         assert_eq!((of(4), of(0), of(9)), (Some(4), Some(7), Some(7)));
         assert!(Replies::default().of(0, "hello").is_none());
+    }
+
+    #[test]
+    fn an_open_reply_follows_its_new_name() {
+        let mut replies = Replies { open: "price".into(), ..Replies::default() };
+        for (id, name) in [(1, "price"), (2, "address")] {
+            replies.told(&shortcut(id, name, 1));
+        }
+        replies.told(&shortcut(2, "where", 1));
+        assert_eq!(replies.open, "price");
+        // The answer to the request says the same after the update.
+        replies.told(&shortcut(1, "prices", 1));
+        replies.renamed(1, "prices");
+        assert_eq!((replies.open.as_str(), replies.find(&replies.open).map(|reply| reply.id)), ("prices", Some(1)));
+    }
+
+    #[test]
+    fn nothing_that_was_written_is_lost() {
+        let text = |text: &str| Written::from(text.to_string());
+        let none = Written::default;
+        // A new message was refused: into an empty field, over the next one, and under a changed one
+        assert_eq!(given_back(text("new"), None, (none(), None, none())), (text("new"), None, none()));
+        assert_eq!(given_back(text("new"), None, (text("next"), None, none())), (text("new\nnext"), None, none()));
+        let changed = (text("old one"), Some(5), text("next"));
+        assert_eq!(given_back(text("new"), None, changed.clone()), (text("old one"), Some(5), text("new\nnext")));
+        // A change was refused: it goes on, and what was begun after it waits.
+        assert_eq!(given_back(text("better"), Some(4), (text("next"), None, none())), (text("better"), Some(4), text("next")));
+        assert_eq!(given_back(text("better"), Some(4), changed).1, Some(5));
     }
 
     #[test]
