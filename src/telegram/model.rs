@@ -250,6 +250,8 @@ pub enum Press {
     Place,
     /// Makes a poll, or only a quiz.
     Poll { quiz: bool },
+    /// Decides about the suggested post above it.
+    Suggest(crate::suggest::Choice),
     /// Chooses people or a chat for the bot.
     Hand { button: i32, want: crate::bots::asks::Want },
 }
@@ -364,6 +366,12 @@ pub struct Message {
     /// Links and formatting of `text`
     pub entities: Vec<Entity>,
     pub buttons: Vec<Vec<Button>>,
+    /// What is offered for it to be published by the channel
+    pub offer: Option<crate::suggest::Offer>,
+    /// What is told of the decision about such a post, with `**bold**` words
+    pub decided: Option<String>,
+    /// A post that somebody has paid the channel for, with Toncoins if so
+    pub sold: Option<bool>,
     pub reactions: Vec<Reaction>,
     pub poll: Option<Poll>,
     pub tasks: Option<crate::messages::tasks::Tasks>,
@@ -1432,7 +1440,7 @@ pub fn demo() -> Vec<Chat> {
         }
         if id == 55 {
             let text = "Посмотрел, всё хорошо, только".to_string().into();
-            chat.draft = Some(crate::chats::drafts::Draft { text, reply: 0, date: now() - 600 });
+            chat.draft = Some(crate::chats::drafts::Draft { text, reply: 0, offer: None, date: now() - 600 });
         }
         chats.push(chat);
     }

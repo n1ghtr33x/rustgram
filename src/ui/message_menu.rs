@@ -69,6 +69,7 @@ impl Rustgram {
                 may_link: false,
                 may_embed: false,
                 may_report: false,
+                may_offer: false,
                 may_count: false,
                 may_pin: false,
                 may_forward: false,

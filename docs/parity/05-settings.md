@@ -40,10 +40,10 @@
 | Цвет имени | settings/sections/settings_information.cpp:1232; boxes/peers/edit_peer_color_box.cpp:2459 | premium/colors.rs:549, premium/colors.rs:406 | частично | нет оформлений из коллекционных подарков (boxes/peers/edit_peer_color_box.cpp:2278); узор в ответах других людей в чате не рисуется | S | платное |
 | Цвет профиля | boxes/peers/edit_peer_color_box.cpp:2458 | premium/colors.rs:567, premium/colors.rs:727 | частично | нет оформления из подарка; узор виден в превью, а в профилях других людей не рисуется | S | платное |
 | Эмодзи-статус | window/window_main_menu.cpp:115 | stickers/status.rs:82, settings/window/account_page.rs:502 | частично | нет кнопки в главном меню; свои подарки стоят первыми в списке, на настоящем аккаунте не проверено | S | платное |
-| Фото профиля из файла с кадрированием | settings/sections/settings_information.cpp:288 | people/face.rs:289; editor/mod.rs:282 | есть | – | – | повседневное |
-| Видео как фото профиля | settings/sections/settings_information.cpp:309 | people/face.rs:311; settings/account.rs:424 | частично | Квадрат выбирается сдвигом и приближением в своём окне; видеоредактора эталона (выбор отрезка, обложка, поворот, рисование) для аватара нет | M | редкое |
-| Фото с веб-камеры | ui/controls/userpic_button.cpp:458 | people/face.rs:418; people/face.rs:514 | есть | Настоящая камера не включалась: в примере нарисованная картинка | – | редкое |
-| Фото из буфера обмена | ui/controls/userpic_button.cpp:467 | people/face.rs:138; people/face.rs:249 | есть | Проверено тестом на данных, буфер не трогался | – | редкое |
+| Фото профиля из файла с кадрированием | settings/sections/settings_information.cpp:288 | people/face.rs:290; editor/mod.rs:282 | есть | – | – | повседневное |
+| Видео как фото профиля | settings/sections/settings_information.cpp:309 | people/face.rs:312; settings/account.rs:424 | частично | Квадрат выбирается сдвигом и приближением в своём окне; видеоредактора эталона (выбор отрезка, обложка, поворот, рисование) для аватара нет | M | редкое |
+| Фото с веб-камеры | ui/controls/userpic_button.cpp:458 | people/face.rs:419; people/face.rs:518 | есть | Настоящая камера не включалась: в примере нарисованная картинка | – | редкое |
+| Фото из буфера обмена | ui/controls/userpic_button.cpp:467 | people/face.rs:139; people/face.rs:250 | есть | Проверено тестом на данных, буфер не трогался | – | редкое |
 | Аватар из эмодзи или стикера (конструктор) | info/userpic/info_userpic_emoji_builder_widget.cpp:429 | stickers/face_maker.rs:311; stickers/face_maker.rs:191; kit/theme/editor.rs:244 | есть | Семь готовых фонов и свой до четырёх цветов | – | редкое |
 | Редактор фото перед установкой | editor/photo_editor_layer_widget.cpp:93 | editor/mod.rs:282; editor/crop.rs:181 | есть | Поворот, отражение, круглая обрезка, кисти, текст, стикеры, фигуры | – | редкое |
 | Удаление фото профиля | media/view/media_view_overlay_widget.cpp:3867 | settings/account.rs:66; прежние через просмотр: media/viewer_more.rs:387 | есть | – | – | редкое |
@@ -282,7 +282,7 @@
 | Проверка орфографии | settings/sections/settings_advanced.cpp:997; boxes/dictionaries_manager.cpp:430 | kit/input.rs:513; kit/spelling.rs:114; settings/window/language.rs:143 | есть | – | – | повседневное |
 | Автообновление, проверка обновлений, бета-версии | settings/sections/settings_advanced.cpp:1177; settings/sections/settings_advanced.cpp:1229 | — | не применимо | У Rustgram нет места выпуска; где его завести, решает пользователь. Новая версия ставится через install.ps1 | – | повседневное |
 | Окно «О программе» | boxes/about_box.cpp:40; window/window_main_menu.cpp:403 | settings/window/about.rs:83 | есть | – | – | редкое |
-| Экспорт данных Telegram | settings/sections/settings_advanced.cpp:1312; export/view/export_view_panel_controller.cpp:412 | app/tray.rs:1180; export/mod.rs:414 | есть | Чего не отдаёт TDLib, сказано в 01-chats, «Полный экспорт данных аккаунта» | – | редкое |
+| Экспорт данных Telegram | settings/sections/settings_advanced.cpp:1312; export/view/export_view_panel_controller.cpp:412 | app/tray.rs:1180; export/mod.rs:416 | есть | Чего не отдаёт TDLib, сказано в 01-chats, «Полный экспорт данных аккаунта» | – | редкое |
 | Экспериментальные настройки | settings/sections/settings_advanced.cpp:1326; settings/settings_experimental.cpp:409 | — | нет | Страница со скрытыми переключателями | M | редкое |
 | Режим для экранного диктора | settings/sections/settings_advanced.cpp:1344 | — | нет | Доступность для программ чтения с экрана | L | редкое |
 | Служебные коды в настройках (debugmode, viewlogs, loadlang) | settings/settings_codes.cpp:76 | — | нет | Набор слова на странице настроек; в Rustgram вместо этого переменные окружения (README) | S | редкое |

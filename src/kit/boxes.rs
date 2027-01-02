@@ -131,6 +131,7 @@ pub enum Dialog {
     /// Who voted or reacted
     Crowd(crate::messages::about::Crowd),
     Report(crate::messages::about::Report),
+    AboutAds(crate::ads::About),
     Proxies(crate::settings::proxies::Proxies),
     Contacts(crate::people::contacts::Contacts),
     /// The parts of «Избранное»
@@ -873,7 +874,7 @@ impl Rustgram {
             Dialog::QuickAction | Dialog::Face { .. } => {}
             Dialog::Names | Dialog::OfferBirthday { .. } => {}
             Dialog::Login(login) => self.do_login(login, window, cx),
-            Dialog::Crowd(_) | Dialog::Report(_) | Dialog::Proxies(_) => {}
+            Dialog::Crowd(_) | Dialog::Report(_) | Dialog::AboutAds(_) | Dialog::Proxies(_) => {}
             Dialog::UseProxy(offer) => self.use_proxy(offer.proxy, cx),
             Dialog::Language(tongue) => self.interface_choose(tongue, true, window, cx),
             Dialog::Restart(switch) => self.interface_restart(switch, window, cx),
@@ -901,6 +902,7 @@ impl Rustgram {
             Dialog::Except(except) => self.save_except(except, window, cx),
             Dialog::Form(_) | Dialog::Country(_) | Dialog::Pay(_) | Dialog::Business(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
+            Dialog::CancelEdit if self.editing.is_none() => self.suggest_cancel(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
         }
@@ -980,13 +982,15 @@ impl Rustgram {
                     (false, false) => t("own_they_will_stay_for"),
                 };
                 let note = say("own_delete", &[("what", &what), ("note", &note)]);
+                // DeleteMessagesBox::paidPostType asks it in a box of its own.
+                let loses = self.suggest_loses(*chat, messages);
                 let private = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Private);
                 let label = if private {
                     say("own_also_delete_for", &[("value", &name(*chat))])
                 } else {
                     t("lng_delete_for_everyone_check").into()
                 };
-                let body = text(note).when(*choice, |el| {
+                let body = text(note).children(loses.map(|(_, words)| div().pt(px(12.)).child(emoji::rich(words)))).when(*choice, |el| {
                     el.child(checkbox("revoke", label, *revoke, scale).on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(Dialog::Delete { revoke, .. }) = &mut this.dialog {
@@ -996,7 +1000,10 @@ impl Rustgram {
                         },
                     )))
                 });
-                ("", body, t("lng_box_delete"), "attentionButtonFg")
+                match loses {
+                    Some((title, _)) => (title, body, t("lng_suggest_warn_delete_anyway"), "attentionButtonFg"),
+                    None => ("", body, t("lng_box_delete"), "attentionButtonFg"),
+                }
             }
             Dialog::Erase { chat, remove, revoke, choice } => {
                 let title = self.chat_name(*chat);
@@ -1476,7 +1483,7 @@ impl Rustgram {
                 ("", text(note.into()), t("own_play"), "lightButtonFg")
             }
             // It brings its own title and buttons.
-            Dialog::Pay(_) => ("", div(), "", "lightButtonFg"),
+            Dialog::Pay(_) | Dialog::AboutAds(_) => ("", div(), "", "lightButtonFg"),
             Dialog::Business(ask) => self.business_box(ask, cx),
             Dialog::DeleteStory(_) => {
                 let note = t("own_delete_this_story_it");
@@ -1524,6 +1531,7 @@ impl Rustgram {
                 let room = div().id(("pay-room", bill.serial)).max_h(px(crate::ui::list_room(16., f32::MAX)));
                 Some(div().child(room.overflow_y_scroll().child(self.pay_box(bill, cx))))
             }
+            Dialog::AboutAds(about) => Some(self.ad_about_box(about, cx)),
             _ => None,
         };
         let has_details = details.is_some();

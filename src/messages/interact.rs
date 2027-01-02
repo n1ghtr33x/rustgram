@@ -195,6 +195,7 @@ impl Rustgram {
                 self.ask_form(crate::settings::account::Step::Press { chat, message, data }, window, cx)
             }
             Press::Text(text) => self.press_bot_words(chat, text, cx),
+            Press::Suggest(choice) => self.suggest_press(chat, message, choice, window, cx),
             Press::Phone => self.ask(Dialog::Phone { bot: chat }, window, cx),
             Press::App(url) => {
                 let sender = self.message(chat, message).map(|message| message.sender_id);

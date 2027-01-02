@@ -658,6 +658,9 @@ impl Rustgram {
         }
         let Some(id) = self.selected.filter(|_| self.can_write()) else { return };
         let Some(file) = gif.motion else { return };
+        if self.suggest_refuses(id, 1, cx) {
+            return;
+        }
         let again = (gif.clone(), caption.clone());
         if !self.star_may_send(&[id], 1, cx, move |this, _, cx| {
             if this.selected == Some(id) {

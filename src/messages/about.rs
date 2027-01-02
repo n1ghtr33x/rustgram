@@ -1,8 +1,9 @@
 //! More about a message from its menu: its link, who voted or reacted,
 //! favourite stickers and complaints.
 
-use crate::kit::lang::{say, t};
+use crate::kit::lang::{say, t, tf};
 use crate::{
+    ads::Which,
     kit::boxes::Dialog,
     kit::emoji,
     kit::field::field,
@@ -86,8 +87,8 @@ pub struct Report {
     story: i32,
     /// The file of the photo of the chat that it is about, or zero
     photo: i32,
-    /// The ad that it is about, or zero
-    ad: i64,
+    /// The ad that it is about, and whether this is the first question
+    ad: Option<(Which, bool)>,
     title: String,
     options: Vec<(String, String)>,
     /// The option chosen last and the words about it, which may be left out
@@ -122,6 +123,14 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     let message = &menu.message;
     let id = message.id;
     let mut items = Vec::new();
+    if menu.may_offer {
+        let label = t("lng_context_add_offer");
+        let item = menu_item("add-offer", "menu_tag_sell", label, scale);
+        items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+            this.menu = None;
+            this.suggest_add(id, window, cx);
+        })));
+    }
     if menu.may_link {
         let words = t("lng_context_copy_message_link");
         let item = menu_item("message-link", "menu_link", words, scale);
@@ -541,7 +550,7 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let mut report =
-            Report { chat, messages, story, photo: 0, ad: 0, title: t("lng_profile_action_short_report").into(), options: Vec::new(), words: None };
+            Report { chat, messages, story, photo: 0, ad: None, title: t("lng_profile_action_short_report").into(), options: Vec::new(), words: None };
         match answer {
             ReportChatResult::Ok => {
                 self.close_dialog(window, cx);
@@ -572,28 +581,35 @@ impl Rustgram {
     /// reasons are always the same, and so are the words about them.
     pub fn report_photo(&mut self, chat: i64, photo: i32, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let options = REASONS.iter().enumerate().map(|(at, (key, _))| (at.to_string(), t(key).to_string())).collect();
-        let report = Report { chat, messages: Vec::new(), story: 0, photo, ad: 0, title: title.into(), options, words: None };
+        let report = Report { chat, messages: Vec::new(), story: 0, photo, ad: None, title: title.into(), options, words: None };
         self.ask(Dialog::Report(report), window, cx);
     }
 
     /// Complains of an ad: an empty option begins (ShowReportSponsoredBox).
-    pub fn report_ad(&mut self, ad: i64, option: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn report_ad(&mut self, ad: Which, option: String, window: &mut Window, cx: &mut Context<Self>) {
+        let first = option.is_empty();
         let ask = move |title, options: Vec<types::ReportOption>| {
+            let ad = Some((ad, first));
             let options = options.into_iter().map(|option| (option.id, option.text)).collect();
             Dialog::Report(Report { chat: 0, messages: Vec::new(), story: 0, photo: 0, ad, title, options, words: None })
         };
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
-            if option.is_empty() {
+            if first {
                 let reason = |id: &str, key| types::ReportOption { id: id.into(), text: t(key).into() };
                 let options = vec![reason("1", "lng_report_reason_spam"), reason("2", "lng_report_reason_violence")];
                 return self.ask(ask(t("lng_sponsored_menu_revenued_report").into(), options), window, cx);
             }
             self.close_dialog(window, cx);
+            self.ad_gone(ad, cx);
             return self.notify_user(t("own_in_the_example_the_report").into(), cx);
         };
         let asked_at = self.whereabouts();
         cx.spawn_in(window, async move |this, cx| {
-            let answer = functions::report_video_message_advertisement(ad, option, client).await;
+            let answer = match ad {
+                Which::Film(id) => functions::report_video_message_advertisement(id, option, client).await,
+                Which::Post { chat, id } => functions::report_chat_sponsored_message(chat, id, option, client).await,
+                Which::Found(id) => functions::report_sponsored_chat(id, option, client).await,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 let text = match answer {
                     Ok(ReportSponsoredResult::OptionRequired(asked)) => {
@@ -603,10 +619,19 @@ impl Rustgram {
                         }
                         return;
                     }
-                    Ok(ReportSponsoredResult::Ok) => t("own_the_report_is_sent").into(),
-                    Ok(ReportSponsoredResult::AdsHidden) => t("lng_report_sponsored_hidden").into(),
+                    Ok(ReportSponsoredResult::Ok) => {
+                        this.ad_gone(ad, cx);
+                        tf("lng_report_sponsored_reported", &[("link", t("lng_report_sponsored_reported_link"))])
+                    }
+                    Ok(ReportSponsoredResult::AdsHidden) => {
+                        this.ad_gone(ad, cx);
+                        t("lng_report_sponsored_hidden").into()
+                    }
                     Ok(ReportSponsoredResult::Failed) => say("own_the_report_was_not", &[("message", &"")]),
-                    Ok(ReportSponsoredResult::PremiumRequired) => t("own_ads_are_hidden_with_premium").into(),
+                    Ok(ReportSponsoredResult::PremiumRequired) => {
+                        this.close_dialog(window, cx);
+                        return this.premium_needed("no_ads", t("own_ads_are_hidden_with_premium").into(), cx);
+                    }
                     Err(error) => {
                         eprintln!("TDLib: {} {}", error.code, error.message);
                         say("own_the_report_was_not", &[("message", &error.message)])
@@ -684,8 +709,8 @@ impl Rustgram {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let (messages, option) = (messages.clone(), option.clone());
                     match (photo, ad) {
-                        (0, 0) => this.report(chat, messages, story, option, String::new(), window, cx),
-                        (0, ad) => this.report_ad(ad, option, window, cx),
+                        (_, Some((ad, _))) => this.report_ad(ad, option, window, cx),
+                        (0, None) => this.report(chat, messages, story, option, String::new(), window, cx),
                         _ => this.report_photo_words(option, window, cx),
                     }
                 }))
@@ -699,7 +724,9 @@ impl Rustgram {
             .overflow_y_scroll()
             .children(rows);
         let list = crate::kit::scroll::scrolled("report-scroll", list, |bar| bar.solid().edges());
-        (div().child(title).child(list), "")
+        // ShowReportSponsoredBox
+        let rules = report.ad.filter(|(_, first)| *first).map(|_| self.ad_rules(cx));
+        (div().child(title).child(list).children(rules), "")
     }
 }
 

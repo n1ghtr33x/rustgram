@@ -278,9 +278,11 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                 .id(("service", message.id as u64))
                 .max_w(px((context.width - 48.).clamp(100., 420.)))
                 .text_center()
-                .map(|el| match message.entities.is_empty() {
-                    true => el.child(emoji::text(&message.text)),
-                    false => el.child(service_words(message, context)),
+                .map(|el| match (&message.decided, message.entities.is_empty()) {
+                    // chatSuggestInfoWidth
+                    (Some(words), _) => el.p(px(16.)).rounded(px(16.)).child(crate::suggest::decision(words)),
+                    (None, true) => el.child(emoji::text(&message.text)),
+                    (None, false) => el.child(service_words(message, context)),
                 })
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {

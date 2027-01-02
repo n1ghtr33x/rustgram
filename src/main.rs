@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ads;
 mod app;
 mod bots;
 mod business;
@@ -19,6 +20,7 @@ mod settings;
 mod stars;
 mod stickers;
 mod stories;
+mod suggest;
 mod telegram;
 mod ui;
 

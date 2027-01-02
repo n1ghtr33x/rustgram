@@ -44,6 +44,8 @@ pub enum Why {
     Media,
     /// A gift, or something that is done with one
     Gift,
+    /// A post that is suggested to this channel
+    Suggest(String),
 }
 
 impl Why {
@@ -54,6 +56,7 @@ impl Why {
             Self::Subscribe(name) => named("lng_credits_small_balance_subscribe", "channel", name),
             Self::Bot(name) => named("lng_credits_small_balance_about", "bot", name),
             Self::Message(name) => named("lng_credits_small_balance_for_message", "user", name),
+            Self::Suggest(name) => named("lng_credits_small_balance_for_suggest", "channel", name),
             Self::Messages => t("lng_credits_small_balance_for_messages").into(),
             Self::Own | Self::Media | Self::Gift => t("lng_credits_small_balance_fallback").into(),
         }

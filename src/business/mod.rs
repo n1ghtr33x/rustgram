@@ -307,6 +307,8 @@ impl Rustgram {
         self.business_begin(cx);
         self.business_want_replies(cx);
         match area {
+            // For the switch at the end of the page
+            Area::Home => self.ad_read_wish(cx),
             Area::Hours => self.business_zones(cx),
             Area::Links => self.business_want_links(cx),
             Area::Bots => self.business_want_bot(cx),
@@ -776,8 +778,7 @@ impl Rustgram {
             // settingsPremiumButtonPadding
             rows.push(div().p(px(11.)).child(button).into_any_element());
         }
-        // BuildSponsoredSection: the switch of ads stands here, for Premium
-        // only. It comes with the ads, as `rows.extend(self.ad_switch(cx))`.
+        rows.extend(self.ad_switch(cx));
         rows
     }
 

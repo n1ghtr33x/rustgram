@@ -262,7 +262,7 @@
 | Ввод через IME | platform/win/main_window_win.cpp:570 | kit/input.rs:533 | есть | – | – | повседневное |
 | Сон компьютера и смена времени: переподключение | platform/win/integration_win.cpp:224; platform/win/integration_win.cpp:238 | app/tray.rs:856 | есть | – | – | редкое |
 | AppUserModelID и проверка закреплённого ярлыка | platform/win/windows_app_user_model_id.cpp:469; platform/win/windows_app_user_model_id.cpp:354 | app/taskbar.rs (introduce, name_link) | есть | – | – | редкое |
-| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | app/programs.rs:230; app/programs.rs:80; ui/message_menu.rs:373; media/playback.rs:115 | есть | Запуск программы из меню не проверялся: в примере ничего не открывается | – | редкое |
+| Меню «Открыть с помощью» для файла | platform/win/file_utilities_win.cpp:171 | app/programs.rs:230; app/programs.rs:80; ui/message_menu.rs:374; media/playback.rs:115 | есть | Запуск программы из меню не проверялся: в примере ничего не открывается | – | редкое |
 | Пометка «файл из интернета» у скачанного | platform/win/file_utilities_win.cpp:306 | app/files.rs:22; media/save.rs:246, 259, 399; ui/message_menu.rs:356; bots/files.rs:161 | есть | – | – | редкое |
 | Окно сбоя и отправка отчёта | core/crash_report_window.cpp:292 | app/crash.rs:74, 100, 149, 163; app/tray.rs:742; main.rs; kit/boxes.rs:1064 | частично | Отчёт никуда не отправляется, намеренно: окно показывает конец журнала прошлого запуска без слов в кавычках и даёт скопировать | – | редкое |
 

@@ -71,7 +71,7 @@ pub const FOLDERS: f32 = 72.; // windowFiltersWidth
 const ROW: f32 = 62.; // dialogsRowHeight
 pub const LINE: f32 = 18.; // normalFont->height
 pub const TOP_BAR: f32 = 54.; // topBarHeight
-const BUBBLE_MAX: f32 = 430.; // msgMaxWidth
+pub const BUBBLE_MAX: f32 = 430.; // msgMaxWidth
 const LARGE: f32 = 16.; // bubbleRadiusLarge
 const SMALL: f32 = 6.; // bubbleRadiusSmall
 const PHOTO_SKIP: f32 = 40.; // msgPhotoSkip
@@ -88,6 +88,8 @@ pub enum Row {
     Day(String),
     /// The line above what has not been read
     Unread,
+    /// An ad below the messages of a channel
+    Ad(Rc<crate::ads::Ad>),
     Message { message: Message, first: bool, last: bool, read: bool, face: Option<PathBuf>, album: Vec<Message> },
 }
 
@@ -131,7 +133,7 @@ pub struct RowContext {
     /// Something covers the chat and shows the video instead
     covered: bool,
     kind: ChatKind,
-    width: f32,
+    pub width: f32,
     /// All messages stand at the left: ElementChatMode::Wide
     pub wide: bool,
     pub scale: f32,
@@ -212,6 +214,8 @@ pub struct Menu {
     /// Whether it can be shown on a site
     pub may_embed: bool,
     pub may_report: bool,
+    /// Whether a price can be offered for it as for a post
+    pub may_offer: bool,
     pub may_count: bool,
     /// Whether the message can be chosen, and with it all up to the nearest
     /// chosen one. `show_menu` finds it out.
@@ -317,6 +321,8 @@ pub struct Rustgram {
     pub stars: crate::stars::State,
     pub gifts: crate::gifts::State,
     pub premium: crate::premium::State,
+    pub ads: crate::ads::State,
+    pub suggest: crate::suggest::State,
     pub business: crate::business::State,
     pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
@@ -633,6 +639,8 @@ impl Rustgram {
             stars: Default::default(),
             gifts: Default::default(),
             premium: Default::default(),
+            ads: Default::default(),
+            suggest: Default::default(),
             business: Default::default(),
             talks: Default::default(),
             start_param: None,
@@ -858,12 +866,18 @@ impl Rustgram {
                         .get(&message.sender_id)
                         .and_then(|person| self.files.get(&person.photo))
                         .cloned(),
-                    message: match album.is_empty() {
+                    message: crate::suggest::compared(chat, match album.is_empty() {
                         true => self.translated_message(chat, message),
                         false => crate::media::album::speaker(&album),
-                    },
+                    }),
                     album,
                 });
+                if self.thread.is_none() {
+                    rows.extend(self.ads.below(|id| messages[i..next].iter().any(|m| m.id == id)));
+                }
+            }
+            if self.thread.is_none() && chat.end == i64::MAX {
+                rows.extend(self.ads.below(|id| id == 0));
             }
         }
         self.rows = Rc::new(rows);
@@ -877,7 +891,7 @@ impl Rustgram {
         let ids = || {
             self.rows.iter().rev().filter_map(|row| match row {
                 Row::Message { message, .. } => Some(message.id),
-                Row::Day(_) | Row::Unread => None,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => None,
             })
         };
         let Some(last) = ids().next() else {
@@ -906,7 +920,7 @@ impl Rustgram {
             .iter()
             .filter_map(|row| match row {
                 Row::Message { message, .. } => Some(message),
-                Row::Day(_) | Row::Unread => None,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => None,
             })
             .filter(|message| ids.contains(&message.id) && !already(message.id))
             .map(|message| (message.clone(), Instant::now()))

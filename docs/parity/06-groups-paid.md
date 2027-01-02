@@ -23,7 +23,7 @@
 | Кнопка «Добавить в контакты» | info/profile/info_profile_actions.cpp:2368 | people/profile.rs:598 | есть | – | – | повседневное |
 | Поделиться контактом | info/profile/info_profile_actions.cpp:2992 | people/profile.rs:639 | есть | – | – | повседневное |
 | Изменить контакт: имя, заметка, фото | info/profile/info_profile_actions.cpp:3002, boxes/peers/edit_contact_box.cpp:284 | people/contacts.rs:126, :164 | есть | – (заметка и фото в отдельных окнах) | – | повседневное |
-| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, people/face.rs:534 | есть | – | – | редкое |
+| Предложить фото и день рождения контакту | boxes/peers/edit_contact_box.cpp:578, boxes/peers/edit_contact_box.cpp:623 | people/names.rs:114, people/face.rs:538 | есть | – | – | редкое |
 | Удалить контакт | info/profile/info_profile_actions.cpp:3018 | people/profile.rs:774, telegram/td/people.rs:75 | есть | – | – | повседневное |
 | Заблокировать и разблокировать | info/profile/info_profile_actions.cpp:3159 | people/actions.rs:189, :227, :256 | есть | – | – | повседневное |
 | Пожаловаться из профиля | info/profile/info_profile_actions.cpp:3144 | people/actions.rs:113, :297 | есть | – | – | редкое |
@@ -287,7 +287,7 @@
 | Переход по бизнес-ссылке с готовым текстом | core/local_url_handlers.cpp:1726 | telegram/deep.rs:58 | есть | – | – | платное |
 | Вступление в пустом чате: настройка | settings/business/settings_chat_intro.cpp:515 | business/intro.rs:82, business/intro.rs:47 | есть | с Telegram не проверялось | – | платное |
 | Вступление компании в пустом чате: показ | history/view/history_view_about_view.cpp:275 | chats/greet.rs:140, chats/greet.rs:172, chats/greet.rs:132 | есть | – | – | платное |
-| Реклама в чатах: выключатель для Business | settings/sections/settings_business.cpp:307 | — | нет | – | S | платное |
+| Реклама в чатах: выключатель для Business | settings/sections/settings_business.cpp:307 | ads/mod.rs:465, business/mod.rs:781 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 
 ## Предложенные посты и личные сообщения каналов
 
@@ -295,17 +295,17 @@
 |---|---|---|---|---|---|---|
 | Написать каналу (читатель) | window/window_peer_menu.cpp:1102, history/history_widget.cpp:3171 | groups/letters.rs:108, chats/chat_menu.rs:164 | есть | – | – | редкое |
 | Диалоги с читателями для админа канала | history/view/history_view_chat_section.cpp:1617, history/view/history_view_subsection_tabs.cpp:1 | groups/letters.rs:116, groups/letters.rs:162 | частично | окно со списком вместо вкладок сбоку; нет блокировки автора (window/window_peer_menu.cpp:1041), отметки непрочитанным, удаления диалога | M | редкое |
-| Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | — | нет | черновик всегда без предложения (chats/drafts.rs:76) | M | платное |
-| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | — | нет | `approveSuggestedPost` не вызывается | M | платное |
-| Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | — | нет | показывается «Это сообщение пока не поддерживается» (telegram/td/content.rs:497) | S | платное |
+| Предложить пост: цена и дата | history/view/controls/history_view_suggest_options.cpp:353, 935 | suggest/sheet.rs:146, :406, suggest/mod.rs:413 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Принять, отклонить, изменить предложенный пост | api/api_suggest_post.cpp:156, 324, 636 | suggest/sheet.rs:297, :346, suggest/mod.rs:462, :574 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Сообщения о решении по предложенному посту | history/view/media/history_view_suggest_decision.cpp:146 | suggest/said.rs:25, suggest/view.rs:28 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
 
 ## Реклама и партнёрские программы
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Рекламные сообщения в каналах и ботах | data/components/sponsored_messages.cpp:338, 752 | — | нет | `getChatSponsoredMessages` не вызывается | M | платное |
-| Меню рекламы: о рекламе, пожаловаться, скрыть | menu/menu_sponsored.cpp:506, boxes/about_sponsored_box.cpp:27 | — | нет | – | S | платное |
-| Реклама в поиске и в видео | data/components/sponsored_messages.cpp:362, 498 | — | нет | – | M | редкое |
+| Рекламные сообщения в каналах и ботах | data/components/sponsored_messages.cpp:338, 752 | ads/mod.rs:263, ads/view.rs:145, :279 | есть | нет узора из эмодзи на фоне; с настоящим клиентом не проверялось, только в примере | – | платное |
+| Меню рекламы: о рекламе, пожаловаться, скрыть | menu/menu_sponsored.cpp:506, boxes/about_sponsored_box.cpp:27 | ads/menu.rs:70, :181 | есть | с настоящим клиентом не проверялось, только в примере | – | платное |
+| Реклама в поиске и в видео | data/components/sponsored_messages.cpp:362, 498 | ads/found.rs:45, media/viewer_ads.rs:131 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Партнёрская программа: настройка владельцем | info/bot/starref/info_bot_starref_setup_widget.cpp:542 | — | нет | – | M | платное |
 | Партнёрские программы: каталог, участие, своя ссылка | info/bot/starref/info_bot_starref_join_widget.cpp:344, info/bot/starref/info_bot_starref_common.cpp:428 | — | нет | – | M | платное |
 

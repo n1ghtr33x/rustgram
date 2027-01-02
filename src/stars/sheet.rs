@@ -118,6 +118,8 @@ pub enum Page {
     Gift(Box<crate::gifts::Page>),
     /// Everything about Telegram Premium: src/premium
     Premium(Box<crate::premium::Sheet>),
+    /// A post that is suggested to a channel: src/suggest
+    Suggest(Box<crate::suggest::Sheet>),
 }
 
 /// A question whether to give stars for something. SendCreditsBox and
@@ -170,6 +172,7 @@ impl Bill {
             Page::Withdraw(withdraw) => Some(withdraw.first()),
             Page::Invoice(check) => check.first_field(),
             Page::Gift(page) => page.field(),
+            Page::Suggest(sheet) => sheet.first_field(),
             _ => None,
         };
         field.map(|field| field.focus_handle(cx))
@@ -390,6 +393,7 @@ impl Rustgram {
             Page::Withdraw(withdraw) => self.star_withdraw(serial, withdraw, window, cx),
             Page::Gift(page) => self.gift_press(serial, *page, window, cx),
             Page::Premium(sheet) => self.premium_press(serial, *sheet, window, cx),
+            Page::Suggest(sheet) => self.suggest_press_sheet(serial, *sheet, window, cx),
             Page::TopUp(_) | Page::Friends(_) | Page::Deal(_) | Page::Earn(_) => self.star_close(serial, window, cx),
         }
     }
@@ -578,6 +582,7 @@ impl Rustgram {
             Page::Withdraw(withdraw) => self.withdraw_box(bill, withdraw, cx),
             Page::Gift(page) => self.gift_box(bill, page, cx),
             Page::Premium(sheet) => self.premium_box(bill, sheet, cx),
+            Page::Suggest(sheet) => self.suggest_box(bill, sheet, cx),
         }
     }
 

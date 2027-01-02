@@ -182,9 +182,12 @@ fn timer(raw: &types::Message) -> Option<i32> {
 /// before all of the new one.
 fn entry(mut raw: types::Message, this: &Rustgram, old: Option<i64>) -> Entry {
     let (more, timer) = (json::more(&raw, &|id| this.chat_name(id)), timer(&raw));
-    // Of no chat, so that nothing is taken from the messages that are open: the
-    // pinned one may not be for copying, and its words would stand here.
-    let chat = std::mem::take(&mut raw.chat_id);
+    let chat = raw.chat_id;
+    if matches!(raw.content, enums::MessageContent::MessagePinMessage(_)) {
+        // Of no chat, so that the pinned message is not found and its words do
+        // not stand here: it may be one that is not for copying.
+        raw.chat_id = 0;
+    }
     let mut message = td::convert(&raw, &this.chats, &this.people);
     if old == Some(chat) {
         message.id -= SHIFT << 20;

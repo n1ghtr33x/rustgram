@@ -669,7 +669,7 @@ mod tests {
         // TDLib would keep the captions, and the names with them, without `copy`.
         assert_eq!([told(true, true), told(false, true)], [(true, true); 2]);
         // The time and the quiet go along, the effect does not.
-        let how = How { quiet: Some(true), at: Some(100), effect: 3, stars: 0 };
+        let how = How { quiet: Some(true), at: Some(100), effect: 3, ..How::default() };
         let options = request(&parcel(false), false, how).options.unwrap();
         assert!(options.disable_notification && options.scheduling_state.is_some());
         assert_eq!(options.effect_id, 0);

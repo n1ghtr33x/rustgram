@@ -243,10 +243,20 @@ fn changed(old: usize, new: usize, same: impl Fn(usize, usize) -> bool) -> (Rang
     (before..old - after, new - after - before)
 }
 
+/// The row of a message, if there are messages below it
+fn before_newer(rows: &[Row], last: i64) -> Option<usize> {
+    let at = rows.iter().rposition(|row| match row {
+        Row::Message { message, album, .. } => message.id == last || album.iter().any(|part| part.id == last),
+        _ => false,
+    })?;
+    rows[at + 1..].iter().any(|row| matches!(row, Row::Message { .. })).then_some(at)
+}
+
 fn same(a: &Row, b: &Row) -> bool {
     match (a, b) {
         (Row::Day(a), Row::Day(b)) => a == b,
         (Row::Unread, Row::Unread) => true,
+        (Row::Ad(a), Row::Ad(b)) => a.id == b.id,
         (Row::Message { message: a, .. }, Row::Message { message: b, .. }) => a.id == b.id,
         _ => false,
     }
@@ -376,7 +386,7 @@ impl Rustgram {
         self.list.splice(range.clone(), count);
         self.bar.shown.dates.moved();
         // Days move when older messages come, so hold on to a message.
-        let day = matches!(old.get(top.item_ix), Some(Row::Day(_) | Row::Unread));
+        let day = matches!(old.get(top.item_ix), Some(Row::Day(_) | Row::Unread | Row::Ad(_)));
         if !day && !range.contains(&top.item_ix) {
             return;
         }
@@ -403,6 +413,7 @@ impl Rustgram {
         self.bar.shown.flight.set(None);
         self.check_returns();
         self.read_soon(cx);
+        self.ad_settle(true, cx);
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {
@@ -592,10 +603,21 @@ impl Rustgram {
     fn show_newer(&mut self) {
         let count = self.rows.len();
         let at_end = self.list.logical_scroll_top().item_ix >= count;
+        let last = self.rows.iter().rev().find_map(|row| match row {
+            Row::Message { message, .. } => Some(message.id),
+            _ => None,
+        });
+        let place = self.ad_place();
         self.refresh();
+        if !at_end || self.rows.len() <= count {
+            return;
+        }
         // The list would follow the end and skip everything new.
-        if at_end && self.rows.len() > count && count > 0 {
-            self.list.scroll_to(ListOffset { item_ix: count - 1, offset_in_item: px(0.) });
+        match (last.and_then(|last| before_newer(&self.rows, last)), place) {
+            (Some(item_ix), _) => self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) }),
+            // An ad below the messages is nothing new.
+            (None, Some(place)) => self.ad_keep(&place),
+            _ => {}
         }
     }
 
@@ -664,7 +686,7 @@ impl Rustgram {
         let first = *self.bar.shown.spots.borrow().keys().next()?;
         self.rows.get(first..)?.iter().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         })
     }
 
@@ -783,7 +805,7 @@ impl Rustgram {
                 Row::Message { message, album, .. } => {
                     message.id == id || album.iter().any(|part| part.id == id)
                 }
-                Row::Day(_) | Row::Unread => false,
+                Row::Day(_) | Row::Unread | Row::Ad(_) => false,
             });
         let Some(Row::Message { message, .. }) = row.map(|row| &self.rows[row]) else { return false };
         let (to, now) = (message.id, Instant::now());
@@ -873,7 +895,7 @@ impl Rustgram {
         let view = self.list.viewport_bounds();
         let newest = self.rows.iter().rev().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         });
         let middle = view.top() + view.size.height / 2.;
         while let Some(back) = self.bar.shown.returns.last().copied() {
@@ -898,7 +920,7 @@ impl Rustgram {
         let away = self.selected.filter(|_| self.thread.is_none());
         let newest = self.rows.iter().rev().find_map(|row| match row {
             Row::Message { message, .. } => Some(message.id),
-            Row::Day(_) | Row::Unread => None,
+            Row::Day(_) | Row::Unread | Row::Ad(_) => None,
         });
         if let Some(id) = away.filter(|id| self.chat(*id).is_some_and(|c| c.end != i64::MAX)) {
             // The rows stay until the new ones are here.
@@ -997,7 +1019,24 @@ pub fn round_button(id: &'static str, name: &'static str, scale: f32) -> gpui::S
 
 #[cfg(test)]
 mod tests {
-    use super::{Quote, changed, lead, marked_at, quoted_part, rest, start_for};
+    use super::{Message, Quote, Row, before_newer, changed, lead, marked_at, quoted_part, rest, start_for};
+
+    #[test]
+    fn an_ad_is_no_newer_message() {
+        let row = |id: i64| Row::Message {
+            message: Message { id, ..Message::default() },
+            album: Vec::new(),
+            first: true,
+            last: true,
+            read: true,
+            face: None,
+        };
+        let ad = || Row::Ad(Default::default());
+        assert_eq!(before_newer(&[row(1), row(2), ad()], 2), None);
+        assert_eq!(before_newer(&[row(1), row(2), row(3), ad()], 2), Some(1));
+        assert_eq!(before_newer(&[row(1), ad(), Row::Day("1 января".into()), row(3)], 1), Some(0));
+        assert_eq!(before_newer(&[ad()], 1), None);
+    }
 
     fn quote(text: &str, at: i32) -> Quote {
         Quote { text: text.into(), at }

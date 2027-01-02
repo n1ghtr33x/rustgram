@@ -161,6 +161,9 @@ impl Rustgram {
         }
         if self.td.is_none() {
             self.find_demo_messages();
+            if !posts && inside.is_none() {
+                self.ad_search(cx);
+            }
             return;
         }
         // The names of chats are looked for only among all of them.
@@ -176,6 +179,9 @@ impl Rustgram {
                     }
                     if names {
                         this.find_chats(cx);
+                        if !apps {
+                            this.ad_search(cx);
+                        }
                     }
                     if !apps {
                         this.find_messages(cx);
@@ -440,10 +446,13 @@ impl Rustgram {
             .filter(|id| !shown.contains(id) && !global.filters.active())
             .filter_map(|id| self.chat(*id))
             .collect();
-        if !public.is_empty() {
+        // What was paid for stands above the rest.
+        let paid = if global.channels || global.filters.active() { Vec::new() } else { self.ad_chats(shown) };
+        if !public.is_empty() || !paid.is_empty() {
             let words = if global.channels { t("lng_channels_recommended") } else { t("lng_search_global_results") };
             rows.push(header(words.into()).into_any_element());
         }
+        rows.extend(paid.into_iter().map(|ad| self.ad_row(ad, cx)));
         for chat in public {
             let id = chat.id;
             let status = if chat.kind == ChatKind::Private && chat.status.is_empty() {

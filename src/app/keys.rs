@@ -10,6 +10,7 @@ use crate::{
     kit::lang::{t, tf},
     media::attach::Attachment,
     messages::{later::How, passing::Waiting, quotes::Quoted},
+    suggest::Terms,
     telegram::model::{self, ARCHIVE, Message},
     telegram::written::Written,
     ui::{Rustgram, title_height, TOP_BAR},
@@ -802,13 +803,15 @@ struct Stashed {
     /// The same as in `Passing`
     away: Option<(i64, Message)>,
     passed: Option<Waiting>,
+    /// The price and the time that it is suggested to a channel with
+    offer: Option<Terms>,
     files: Option<Boxed>,
 }
 
 impl Stashed {
     fn is_empty(&self) -> bool {
         let answers = self.reply.is_some() || self.asked != 0 || self.away.is_some();
-        self.text.text.is_empty() && !answers && self.passed.is_none() && self.files.is_none()
+        self.text.text.is_empty() && !answers && self.passed.is_none() && self.offer.is_none() && self.files.is_none()
     }
 }
 
@@ -1614,9 +1617,11 @@ impl Rustgram {
         cx.notify();
     }
 
-    /// What the open chat has put aside belongs there.
+    /// What the open chat has put aside belongs there. Nothing is put aside
+    /// while a message is edited or a suggested one is written anew.
     fn stash_place(&self) -> Option<(u32, i64, i64)> {
-        let chat = self.selected.filter(|_| self.can_write() && self.editing.is_none())?;
+        let free = self.can_write() && self.editing.is_none() && self.suggest.before().is_none();
+        let chat = self.selected.filter(|_| free)?;
         Some((self.number, chat, self.thread.as_ref().map_or(0, |thread| thread.root)))
     }
 
@@ -1633,7 +1638,7 @@ impl Rustgram {
         let Some(place) = self.stash_place() else { return false };
         let written = self.composer.read(cx).written();
         let kept = self.stash_take(place, cx);
-        let now = self.stash_now(written, None);
+        let now = self.stash_now(written, None, cx);
         if !now.is_empty() {
             self.composer.update(cx, |field, cx| field.take(cx));
             cx.global_mut::<Keys>().stash.entry(place).or_default().push(now);
@@ -1653,7 +1658,7 @@ impl Rustgram {
         let Some(place) = self.stash_place().filter(|_| !busy) else { return false };
         let kept = self.stash_take(place, cx);
         let (files, caption) = (self.box_take(), self.caption.read(cx).written());
-        let now = self.stash_now(caption, Some(files));
+        let now = self.stash_now(caption, Some(files), cx);
         self.cancel_photos(window, cx);
         let empty = self.composer.read(cx).text().is_empty();
         let (back, older) = if empty { (kept, None) } else { (None, kept) };
@@ -1677,11 +1682,12 @@ impl Rustgram {
 
     /// Takes all that the message has, so that nothing of it goes with the next
     /// one: HistoryWidget::takeComposeStash.
-    fn stash_now(&mut self, text: Written, files: Option<Boxed>) -> Stashed {
+    fn stash_now(&mut self, text: Written, files: Option<Boxed>, cx: &mut Context<Self>) -> Stashed {
         let reply = self.reply_to.take();
         let quoted = reply.as_ref().and_then(|message| self.take_quoted(message.id));
         let (asked, away) = (take(&mut self.drafts.reply), self.passing_away_take());
-        Stashed { text, reply, asked, quoted, away, passed: self.passing_take(), files }
+        let offer = self.selected.and_then(|chat| self.suggest_take(chat, cx));
+        Stashed { text, reply, asked, quoted, away, passed: self.passing_take(), offer, files }
     }
 
     fn stash_take(&self, place: (u32, i64, i64), cx: &mut App) -> Option<Stashed> {
@@ -1700,6 +1706,10 @@ impl Rustgram {
             self.passing.away.extend(kept.away.map(|away| (key, away)));
             self.passing.waiting.extend(kept.passed.map(|passed| (key, passed)));
         }
+        if let Some(chat) = self.selected {
+            self.suggest.put(chat, kept.offer);
+            self.save_draft_later(cx);
+        }
         let field = match kept.files {
             None => self.composer.clone(),
             Some(files) => {
@@ -1716,6 +1726,30 @@ impl Rustgram {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn an_offer_is_put_aside_with_its_text() {
+        use crate::suggest::Price;
+        let (tea, milk) = (Terms { price: Price::Stars(75), at: 0 }, Terms { price: Price::Stars(5), at: 0 });
+        let mut suggest = crate::suggest::State::default();
+        suggest.put(1, Some(tea));
+        let aside = |offer| Stashed {
+            text: Written::default(),
+            reply: None,
+            asked: 0,
+            quoted: None,
+            away: None,
+            passed: None,
+            offer,
+            files: None,
+        };
+        let kept = aside(suggest.take(1));
+        // It is not lost when there is nothing else, and the next message goes without it.
+        assert!(!kept.is_empty() && aside(None).is_empty() && suggest.terms(1).is_none());
+        // Nor does it take the place of another offer, or that one its place.
+        suggest.put(1, Some(milk));
+        assert!(kept.offer == Some(tea) && suggest.take(1) == Some(milk) && suggest.take(2).is_none());
+    }
 
     #[test]
     fn a_price_is_put_aside_with_its_photos() {

@@ -17,15 +17,14 @@ use crate::{
         theme::c,
     },
     messages::reactions::pixels,
-    telegram::{events::Scene, model::exact, td::CHANNELS},
+    telegram::{events::Scene, td::CHANNELS},
     ui::Rustgram,
 };
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
     enums::{
-        self, CanSendMessageToUserResult, MessageContent as Content, MessageSendingState, SuggestedPostPrice,
-        SuggestedPostRefundReason,
+        self, CanSendMessageToUserResult, MessageContent as Content, MessageSendingState,
     },
     functions, types,
 };
@@ -418,7 +417,6 @@ impl Rustgram {
 /// What Telegram tells in the middle of a chat about stars and Toncoins
 pub fn line(content: &Content, scene: &Scene) -> Option<String> {
     let (out, from) = (scene.out, scene.name);
-    let plain = |text: String| text.replace("**", "");
     Some(match content {
         Content::MessagePaidMessagesRefunded(m) if out => {
             say("own_star_messages_refunded", &[("total", &format!("{} {STAR}", m.star_count))])
@@ -434,36 +432,6 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
             (false, _) => t("lng_action_direct_messages_disabled").into(),
             (true, 0) => t("lng_action_direct_messages_enabled").into(),
             (true, price) => tn("lng_action_direct_messages_paid", price, &[]),
-        },
-        Content::MessageSuggestedPostApproved(m) => {
-            let when = exact(m.send_date.into());
-            let agreed = tf("lng_suggest_action_agree_date", &[("channel", from), ("date", &when)]);
-            plain(format!("{}\n{agreed}", t("lng_suggest_action_agreement")))
-        }
-        Content::MessageSuggestedPostApprovalFailed(m) => plain(
-            t(match (&m.price, out) {
-                (SuggestedPostPrice::Star(_), true) => "lng_suggest_action_his_not_enough_stars",
-                (SuggestedPostPrice::Star(_), false) => "lng_suggest_action_your_not_enough_stars",
-                (SuggestedPostPrice::Ton(_), true) => "lng_suggest_action_his_not_enough_ton",
-                (SuggestedPostPrice::Ton(_), false) => "lng_suggest_action_your_not_enough_ton",
-            })
-            .into(),
-        ),
-        Content::MessageSuggestedPostDeclined(m) if m.comment.is_empty() => {
-            tf("lng_suggest_action_declined", &[("from", from)])
-        }
-        Content::MessageSuggestedPostDeclined(m) => {
-            format!("{}\n«{}»", tf("lng_suggest_action_declined_reason", &[("from", from)]), m.comment)
-        }
-        Content::MessageSuggestedPostPaid(m) if m.ton_amount != 0 => {
-            format!("{from}: +{} {GEM}", Amount::nanos(m.ton_amount).text())
-        }
-        Content::MessageSuggestedPostPaid(m) => {
-            tn("lng_action_suggest_success_stars", m.star_amount.star_count, &[("from", from)])
-        }
-        Content::MessageSuggestedPostRefunded(m) => match m.reason {
-            SuggestedPostRefundReason::PostDeleted => t("lng_action_suggest_refund_admin").into(),
-            SuggestedPostRefundReason::PaymentRefunded => t("lng_action_suggest_refund_user").into(),
         },
         Content::MessageGiftedTon(m) => {
             let amount = format!("{} {GEM}", Amount::nanos(m.ton_amount).text());

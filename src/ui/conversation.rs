@@ -54,11 +54,19 @@ fn bare_row(
         // The dates are drawn over the rows: `messages/floating.rs`.
         Row::Day(_) => return div().w_full().h(px(crate::messages::floating::ROW)).into_any_element(),
         Row::Unread => return crate::messages::unread::line(row_cx.wide).into_any_element(),
+        Row::Ad(ad) => return crate::ads::view::row(ad, row_cx),
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
-    if more.shaken == Some(message.id) {
-        return div().w_full().opacity(0.).child(shown).into_any_element();
+    // The picture of the bubble shakes in its place.
+    let shaken = more.shaken == Some(message.id);
+    let shown = if shaken { div().w_full().opacity(0.).child(shown).into_any_element() } else { shown };
+    let shown = match message.offer.filter(|_| message.service.is_none()) {
+        Some(offer) => div().child(crate::suggest::plate(message, &offer, row_cx)).child(shown).into_any_element(),
+        None => shown,
+    };
+    if shaken {
+        return shown;
     }
     if let Some(start) = row_cx.leaving.get(&message.id) {
         let (shown, pace): (_, anim::Pace) = match more.dusty.get(&message.id) {
@@ -335,7 +343,7 @@ impl Rustgram {
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
-        let has_text = editing || written || self.passing_waits();
+        let has_text = editing || written || self.passing_waits() || self.suggest.before().is_some();
         let button = |name, w: f32| {
             div()
                 .relative()
@@ -539,6 +547,7 @@ impl Rustgram {
             self.panel.open || inline.is_some() || hints.is_some() || found.is_some() || preview.is_some();
         // PinnedWidget has nothing between its top bar and the messages.
         let pins = self.pins_open();
+        let (ad_height, ad_bar) = self.ad_bar(width, scale, window, cx);
         // What stands beside the tabs at the left
         let middle = div()
         .flex_1()
@@ -553,6 +562,7 @@ impl Rustgram {
             c("topBarBg"),
             self.pinned_bar(scale, cx),
         ))
+        .child(anim::fold(("ad-in", id as u64), ad_height, c("historyPinnedBg"), ad_bar.filter(|_| !pins)))
         .child(anim::fold(
             ("room-in", id as u64),
             crate::messages::pinned::HEIGHT,
@@ -692,6 +702,8 @@ impl Rustgram {
                 })
                 .or_else(|| self.passing_bar(scale, cx)),
         ))
+        .child(anim::fold(("suggest-waits-in", self.glide.number), 49., c("historyReplyBg"), self.suggest_waits(scale, cx)))
+        .child(anim::fold(("suggest-in", self.glide.number), 49., c("historyReplyBg"), self.suggest_bar(scale, cx)))
         .child(anim::fold(
             ("link-bar", self.glide.number),
             crate::messages::link_bar::HEIGHT,
@@ -819,6 +831,7 @@ impl Rustgram {
                                 }))
                         }))
                         .children(self.bell_button(scale, cx))
+                        .children(self.suggest_button(scale, cx))
                         .children(self.later_button(scale, cx))
                         .children(self.gift_button(scale, cx))
                         .when(has_commands && !has_text, |el| {

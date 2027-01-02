@@ -136,6 +136,9 @@ fn button(button: &model::Button) -> Value {
         Press::Place => ("request_location", None),
         Press::Poll { .. } => ("request_poll", None),
         Press::Hand { .. } => ("request_peer", None),
+        // The program puts it under the message itself, and Telegram Desktop has
+        // no name for it.
+        Press::Suggest(_) => ("suggested_post", None),
         Press::App(url) => ("web_view", Some(url)),
         Press::KeyboardApp { url, .. } => ("simple_web_view", Some(url)),
         Press::Buy => ("buy", None),

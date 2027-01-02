@@ -406,6 +406,10 @@ impl Rustgram {
 
     fn send_answer(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(found) = self.inline.found.get(at).filter(|_| self.can_write()).cloned() else { return };
+        // Telegram takes no offer with it, and the next message would go with that.
+        if self.suggest.offers() {
+            return self.notify_user(t("own_suggest_inline").into(), cx);
+        }
         let (id, name) = (self.inline.id, self.inline.asked.as_ref().map(|(name, _)| name.clone()).unwrap_or_default());
         window.focus(&self.composer.focus_handle(cx), cx);
         let again = (found.clone(), name.clone());

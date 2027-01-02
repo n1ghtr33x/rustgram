@@ -363,6 +363,8 @@ impl Render for Rustgram {
             .children(photos.take_if(|_| self.story.is_none()))
             .children(send_menu)
             .children(self.render_filter_menu(scale, cx))
+            .children(self.ad_menu(scale, cx))
+            .children(self.suggest_menu(scale, cx))
             .children(member_menu)
             .children(self.render_thing_menu(scale, cx))
             .children(self.render_frequent_menu(scale, cx))
@@ -480,6 +482,7 @@ impl Rustgram {
             || std::mem::take(&mut self.drawer)
             || std::mem::take(&mut self.panel.open)
             || self.reply_to.take().is_some()
+            || self.suggest_escape(window, cx)
             || self.profile_back()
         {
             cx.notify();

@@ -478,10 +478,16 @@ pub fn night() -> bool {
 
 pub fn peer_name(id: i64) -> Hsla {
     let color = PAINTED.read().unwrap().get(&id).copied();
-    if let Some(sides) = color.and_then(|color| EXACT.read().unwrap().get(&color).copied()) {
+    color.map_or_else(|| c(&format!("historyPeer{}NameFg", peer_index(id))), accent_fg)
+}
+
+/// The colour that Telegram calls by this number
+pub fn accent_fg(color: i32) -> Hsla {
+    if let Some(sides) = EXACT.read().unwrap().get(&color) {
         return sides[night() as usize];
     }
-    c(&format!("historyPeer{}NameFg", peer_index(id)))
+    let known = BEYOND.read().unwrap().get(&color).copied().unwrap_or(color);
+    accent_name(known.rem_euclid(ACCENTS as i32) as usize)
 }
 
 #[cfg(test)]
