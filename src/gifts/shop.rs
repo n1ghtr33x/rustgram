@@ -11,6 +11,7 @@ use crate::{
     kit::{
         boxes::checkbox,
         emoji,
+        icons::icon,
         input::TextInput,
         lang::{t, tf, tn},
         scroll,
@@ -46,9 +47,7 @@ pub enum For {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab {
     All,
-    Limited,
-    InStock,
-    Resale,
+    Collectibles,
 }
 
 /// What there is for somebody
@@ -85,6 +84,8 @@ pub struct Letter {
 pub enum Thing {
     Gift(Box<types::Gift>),
     Premium(Box<types::PremiumGiftPaymentOption>),
+    /// The words for a gift that may be won
+    Bid(Box<super::auction::Auction>),
 }
 
 const EVERYTHING: types::AcceptedGiftTypes = types::AcceptedGiftTypes {
@@ -110,9 +111,7 @@ fn offered<'a>(all: &'a [types::AvailableGift], tab: Tab, accepts: &types::Accep
         let resold = one.resale_count > 0 && accepts.upgraded_gifts;
         let shown = match tab {
             Tab::All => true,
-            Tab::Limited => limited,
-            Tab::InStock => !sold_out(&one.gift),
-            Tab::Resale => one.resale_count > 0,
+            Tab::Collectibles => resold || limited && one.gift.upgrade_star_count > 0,
         };
         shown && (taken || resold)
     };
@@ -126,9 +125,23 @@ impl Letter {
             Thing::Gift(gift) => {
                 Sum::Stars(gift.star_count.saturating_add(if self.rises { gift.upgrade_star_count } else { 0 }))
             }
-            Thing::Premium(_) => Sum::Free,
+            Thing::Premium(_) | Thing::Bid(_) => Sum::Free,
         }
     }
+}
+
+/// Whether the button is asked for, and whether anything can be given
+fn wants(settings: &types::GiftSettings) -> (bool, bool) {
+    let takes = &settings.accepted_gift_types;
+    let any = takes.premium_subscription || takes.unlimited_gifts || takes.limited_gifts || takes.upgraded_gifts;
+    (settings.show_gift_button, any)
+}
+
+/// Either of the two has asked for the button, or it is a birthday; and
+/// whoever takes nothing is not offered anything.
+fn has_button(theirs: Option<(bool, bool)>, own: Option<(bool, bool)>, birthday: bool) -> bool {
+    let shows = |known: Option<(bool, bool)>| known.is_some_and(|(shows, _)| shows);
+    (shows(theirs) || shows(own) || birthday) && theirs.is_none_or(|(_, takes)| takes)
 }
 
 impl Rustgram {
@@ -141,6 +154,54 @@ impl Rustgram {
         }
         let bot = self.people.get(&user).is_some_and(|person| person.bot);
         user != self.me && !bot && !crate::kit::theme::is_gone(user) && !crate::calls::link_call::SERVICES.contains(&user)
+    }
+
+    /// What the full information about a person says about gifts
+    pub fn gift_note_full(&mut self, user: i64, full: &types::UserFullInfo) {
+        self.gifts.wanted.insert(user, wants(&full.gift_settings));
+    }
+
+    /// Asks that about the person of a chat that has just been opened
+    pub fn gift_want(&mut self, chat: i64, cx: &mut Context<Self>) {
+        let (Some(client), Some(user)) = (self.client(), self.chat(chat).map(|chat| chat.peer)) else { return };
+        for user in [user, self.me] {
+            if user <= 0 || !self.is_person(user) || self.gifts.wanted.contains_key(&user) {
+                continue;
+            }
+            cx.spawn(async move |this, cx| {
+                let found = functions::get_user_full_info(user, client).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Ok(UserFullInfo::UserFullInfo(full)) = found {
+                        this.gift_note_full(user, &full);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// HistoryWidget::refreshSendGiftToggle: a gift beside the text field
+    pub fn gift_button(&self, scale: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let user = self.chat(self.selected.filter(|_| self.thread.is_none())?)?.peer;
+        let known = |user: i64| self.gifts.wanted.get(&user).copied();
+        let asked = has_button(known(user), known(self.me), self.birthdays.contains(&user));
+        let person = user > 0 && self.is_person(user) && user != self.me;
+        let bot = self.people.get(&user).is_some_and(|person| person.bot);
+        let gone = crate::kit::theme::is_gone(user) || crate::calls::link_call::SERVICES.contains(&user);
+        (asked && person && !bot && !gone).then(|| {
+            div()
+                .id("gift-button")
+                .flex_none()
+                .w(px(40.))
+                .h(px(46.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon("chat_input_gift", c("historyComposeIconFg"), scale))
+                .on_click(cx.listener(move |this, _, window, cx| this.gift_shop(user, window, cx)))
+        })
     }
 
     /// Asks whom a gift is for
@@ -219,8 +280,9 @@ impl Rustgram {
     /// One of the gifts was pressed.
     fn gift_shop_pick(&mut self, serial: u64, to: i64, one: types::AvailableGift, window: &mut Window, cx: &mut Context<Self>) {
         let gift = &one.gift;
-        if gift.auction_info.is_some() {
-            return self.notify_user(t("own_gift_auctions").into(), cx);
+        if let Some(info) = &gift.auction_info {
+            let words = matches!(self.gift_page(serial), Some(Page::Shop(shop)) if shop.words);
+            return self.gift_auction(info.id.clone(), to, words, window, cx);
         }
         if one.resale_count > 0 && sold_out(gift) {
             return self.gift_market(one.gift, one.title, to, window, cx);
@@ -242,8 +304,11 @@ impl Rustgram {
     }
 
     /// Opens the page with the words that go with a gift.
-    fn gift_write(&mut self, shop: u64, to: i64, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
-        let words = matches!(self.gift_page(shop), Some(Page::Shop(shop)) if shop.words);
+    pub(super) fn gift_write(&mut self, shop: u64, to: i64, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
+        let words = match &thing {
+            Thing::Bid(auction) => auction.words,
+            _ => matches!(self.gift_page(shop), Some(Page::Shop(shop)) if shop.words),
+        };
         let field = self.box_field(t("lng_gift_send_message"), "", window, cx);
         let locked = match &thing {
             Thing::Gift(gift) if i64::from(gift.next_send_date) > crate::telegram::model::now() => Some(gift.id),
@@ -281,7 +346,7 @@ impl Rustgram {
         if text.text.encode_utf16().count() > letter.most {
             return self.star_tell(serial, tf("own_gift_long_text", &[("count", &letter.most.to_string())]), cx);
         }
-        let name = self.chat_name(letter.to);
+        let name = self.gift_peer_name(letter.to);
         match letter.thing.clone() {
             Thing::Gift(gift) => {
                 let done = match letter.to == self.me {
@@ -307,6 +372,10 @@ impl Rustgram {
                 // This asks for the form; its sum is on the button of the next box.
                 self.load_bill(InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }), None, window, cx);
             }
+            Thing::Bid(auction) => {
+                self.star_close(serial, window, cx);
+                self.gift_bid(*auction, Some((text, letter.hidden)), window, cx);
+            }
         }
     }
 
@@ -316,7 +385,10 @@ impl Rustgram {
             |dialog| {
                 let crate::kit::boxes::Dialog::Pay(bill) = dialog else { return false };
                 let crate::stars::sheet::Page::Gift(page) = &bill.page else { return false };
-                matches!(**page, Page::Write(_) | Page::Shop(_) | Page::To(_) | Page::Price(_) | Page::Market(_))
+                matches!(
+                    **page,
+                    Page::Write(_) | Page::Shop(_) | Page::To(_) | Page::Price(_) | Page::Market(_) | Page::Auction(_)
+                )
             },
             window,
             cx,
@@ -333,9 +405,9 @@ impl Rustgram {
 
     pub(super) fn gift_shop_box(&self, bill: &Bill, shop: &Shop, cx: &mut Context<Self>) -> Div {
         let (serial, to, own) = (bill.serial, shop.to, shop.to == self.me);
-        let name = self.chat_name(to);
+        let name = self.gift_peer_name(to);
         let bold = format!("**{name}**");
-        let face = div().pt(px(24.)).flex().justify_center().child(avatar(to, &name, self.star_photo(to).as_ref(), 80.));
+        let face = div().flex().justify_center().child(avatar(to, &name, self.star_photo(to).as_ref(), 80.));
         let premium = (!shop.premium.is_empty() && to > 0 && !own).then(|| {
             let (columns, side) = grid(WIDE, 100.);
             let most = shop.premium.iter().map(|option| option.discount_percentage).max().unwrap_or(0);
@@ -361,9 +433,7 @@ impl Rustgram {
         let has = |tab| !offered(all, tab, &shop.accepts, to).is_empty();
         let tabs = [
             (Tab::All, "lng_gift_stars_tabs_all"),
-            (Tab::Limited, "lng_gift_stars_tabs_limited"),
-            (Tab::InStock, "lng_gift_stars_tabs_in_stock"),
-            (Tab::Resale, "lng_gift_stars_tabs_resale"),
+            (Tab::Collectibles, "lng_gift_stars_tabs_collectibles"),
         ];
         let tabs = tabs.into_iter().filter(|(tab, _)| has(*tab)).enumerate().map(|(at, (tab, words))| {
             // giftBoxTabPadding 8 and 2, giftBoxTabSkip 2
@@ -415,7 +485,8 @@ impl Rustgram {
             .child(div().pt(px(12.)).pb(px(8.)).px(px(11.)).flex().flex_wrap().justify_center().gap(px(2.)).children(tabs))
             .child(div().px(px(11.)).flex().flex_col().gap(px(8.)).children(rows))
             .children(note);
-        self.star_sheet(bill, cx).child(scroll::scrolled("gift-shop-scroll", list, |bar| bar.solid()))
+        // The balance and the cross stay over what is scrolled.
+        self.star_sheet(bill, cx).child(div().mt(px(46.)).child(scroll::scrolled("gift-shop-scroll", list, |bar| bar.solid())))
     }
 
     /// A term of Premium: the gift box of 164 in height with its price
@@ -469,14 +540,19 @@ impl Rustgram {
 
     pub(super) fn gift_write_box(&self, bill: &Bill, letter: &Letter, cx: &mut Context<Self>) -> Div {
         let (serial, to, own) = (bill.serial, letter.to, letter.to == self.me);
-        let name = self.chat_name(to);
+        let name = self.gift_peer_name(to);
         let words = letter.words;
         let typed = letter.field.read(cx).text().trim().to_string();
-        let (sticker, head, about) = match &letter.thing {
-            Thing::Gift(gift) => {
+        let gift = match &letter.thing {
+            Thing::Gift(gift) => Some(&**gift),
+            Thing::Bid(auction) => Some(&auction.state.gift),
+            Thing::Premium(_) => None,
+        };
+        let (sticker, head, about) = match (&letter.thing, gift) {
+            (_, Some(gift)) => {
                 let head = match own {
                     true => t("lng_action_gift_self_subtitle").to_string(),
-                    false => tf("lng_action_gift_got_subtitle", &[("user", &self.chat_name(self.me))]),
+                    false => tf("lng_action_gift_got_subtitle", &[("user", &self.gift_peer_name(self.me))]),
                 };
                 let sells = gift.default_sell_star_count;
                 let about = match () {
@@ -486,11 +562,12 @@ impl Rustgram {
                 };
                 (Some(gift.sticker.clone()), head, about)
             }
-            Thing::Premium(option) => (
+            (Thing::Premium(option), _) => (
                 option.sticker.clone(),
                 tn("lng_action_gift_premium_months", option.month_count.into(), &[]),
                 t("lng_action_gift_premium_about").to_string(),
             ),
+            _ => (None, String::new(), String::new()),
         };
         let about = if typed.is_empty() { about } else { typed };
         // The card as it will stand in the chat
@@ -524,8 +601,8 @@ impl Rustgram {
         if words {
             body = body.child(div().px(px(24.)).pt(px(12.)).child(letter.field.clone()));
         }
-        if let Thing::Gift(gift) = &letter.thing {
-            if gift.upgrade_star_count > 0 && !own {
+        if let Some(gift) = gift {
+            if gift.upgrade_star_count > 0 && !own && matches!(letter.thing, Thing::Gift(_)) {
                 let cost = format!("{} {STAR}", grouped(gift.upgrade_star_count as u128));
                 let about = match to < 0 {
                     true => tf("lng_gift_send_unique_about_channel", &[("name", &name), ("link", "")]),
@@ -556,6 +633,7 @@ impl Letter {
         let cost = match &self.thing {
             Thing::Gift(_) => self.cost().text().unwrap_or_default(),
             Thing::Premium(option) => price(option.amount, &option.currency),
+            Thing::Bid(_) => return t("lng_auction_join_bid").into(),
         };
         tf(if own { "lng_gift_send_button_self" } else { "lng_gift_send_button" }, &[("cost", &cost)])
     }
@@ -594,14 +672,23 @@ mod tests {
     }
 
     #[test]
+    fn the_button_is_there_for_who_has_asked() {
+        assert!(!has_button(None, None, false));
+        assert!(!has_button(Some((false, true)), Some((false, true)), false));
+        assert!(has_button(Some((true, true)), None, false));
+        assert!(has_button(Some((false, true)), Some((true, false)), false));
+        assert!(has_button(None, None, true));
+        assert!(!has_button(Some((true, false)), Some((true, true)), true));
+    }
+
+    #[test]
     fn nobody_is_offered_what_they_do_not_take() {
         let all = [sold(1, None, 0), sold(2, Some((5, 10)), 0), sold(3, Some((0, 10)), 4), sold(4, Some((0, 10)), 0)];
         let ids = |tab, accepts: &types::AcceptedGiftTypes, to| -> Vec<i64> {
             offered(&all, tab, accepts, to).iter().map(|one| one.gift.id).collect()
         };
         assert_eq!(ids(Tab::All, &EVERYTHING, 7), [1, 2, 3, 4]);
-        assert_eq!(ids(Tab::InStock, &EVERYTHING, 7), [1, 2]);
-        assert_eq!(ids(Tab::Resale, &EVERYTHING, 7), [3]);
+        assert_eq!(ids(Tab::Collectibles, &EVERYTHING, 7), [3]);
         // No limited gift goes to a channel, unless it is a collectible one.
         assert_eq!(ids(Tab::All, &EVERYTHING, -7), [1, 3]);
         let plain = types::AcceptedGiftTypes { limited_gifts: false, upgraded_gifts: false, ..EVERYTHING };

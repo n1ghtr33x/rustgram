@@ -80,6 +80,10 @@ pub enum Act {
     Forget { id: String },
     /// It is put on sale, or taken from there.
     Price { id: String, price: Sum },
+    /// So many stars in all are put on a gift of an auction. `letter` is whom it
+    /// is for, the words and whether the name is hidden; without it the bid
+    /// that is there is raised.
+    Bid { auction: String, gift: i64, total: i64, letter: Option<(i64, types::FormattedText, bool)> },
     /// A chat looks like it.
     Theme { gift: Box<types::UpgradedGift>, chat: i64 },
 }
@@ -105,6 +109,7 @@ impl Act {
             Self::Prepay { owner, hash } => format!("gift prepay {owner} {hash}"),
             Self::Buy { name, .. } | Self::Offer { name, .. } => format!("gift name {name}"),
             Self::Answer { message, .. } => format!("gift offer {message}"),
+            Self::Bid { gift, .. } => format!("gift bid {gift}"),
             Self::Theme { gift, .. } => format!("gift theme {}", gift.name),
         }
     }
@@ -260,6 +265,24 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
         Act::Price { id, price } => {
             functions::set_gift_resale_price(id, price.price(), client).await.map_err(fault(false))?
         }
+        Act::Bid { auction, gift, total, letter } => {
+            // What is in already may have been raised on another device.
+            match super::auction::still_due(auction, total, client).await.map_err(fault(false))? {
+                Some(now) if now == stars => {}
+                Some(now) => return Ok(Outcome::Repriced(Sum::Stars(now))),
+                None => {
+                    let error = Error { code: 400, message: "STARGIFT_AUCTION_CHANGED".into() };
+                    return Err(Fault { error, paying: false });
+                }
+            }
+            // PLACE OF PAYMENT: the stars of a bid, or what it is raised by
+            match letter {
+                Some((to, text, hidden)) => {
+                    functions::place_gift_auction_bid(gift, total, to, text, hidden, client).await.map_err(fault(true))?
+                }
+                None => functions::increase_gift_auction_bid(gift, total, client).await.map_err(fault(true))?,
+            }
+        }
         Act::Theme { gift, chat } => {
             if chat > 0 {
                 functions::create_private_chat(chat, false, client).await.map_err(fault(false))?;
@@ -275,6 +298,7 @@ async fn carry(act: Act, price: Sum, client: i32) -> Result<Outcome, Fault> {
 fn words_of(message: &str) -> Option<String> {
     Some(match message {
         "STARGIFT_USAGE_LIMITED" => t("lng_gift_sold_out_title").into(),
+        "STARGIFT_AUCTION_CHANGED" => t("own_gift_bid_stale").into(),
         "STARGIFT_NOT_FOUND" | "STARGIFT_SLUG_INVALID" => t("own_gift_is_gone").into(),
         // TDLib has compared the price with the form.
         message if message.starts_with("Wrong ") && message.ends_with(" price specified") => {
@@ -348,18 +372,30 @@ impl Rustgram {
         }
         self.gift_changed(&ask.act, window, cx);
         if let Outcome::Now(gift) = outcome {
+            if let Some(unique) = super::view::unique(&gift) {
+                let about = tf("lng_gift_upgraded_about", &[("name", &super::name(unique))]);
+                self.notify_user(format!("{}\n{about}", t("lng_gift_upgraded_title")), cx);
+            }
             self.gift_show_own(*gift, window, cx);
+        }
+    }
+
+    fn gift_reread_bid(&mut self, act: &Act, cx: &mut Context<Self>) {
+        if let Act::Bid { auction, .. } = act {
+            self.gift_auction_reread(auction.clone(), cx);
         }
     }
 
     fn gift_failed(&mut self, serial: u64, ask: &Ask, fault: &Fault, window: &mut Window, cx: &mut Context<Self>) {
         match fault.after(ask.price) {
             After::Gone(words) => {
+                self.gift_reread_bid(&ask.act, cx);
                 self.gift_reread(cx);
                 self.star_tell(serial, words, cx)
             }
             After::NotSent(words) => self.star_tell(serial, words, cx),
             After::Unknown => {
+                self.gift_reread_bid(&ask.act, cx);
                 self.gift_reread(cx);
                 self.star_wrong(serial, &fault.error, window, cx);
             }
@@ -373,14 +409,20 @@ impl Rustgram {
 
     pub(super) fn gift_ask_box(&self, bill: &Bill, ask: &Ask, cx: &mut Context<Self>) -> Div {
         let face = (ask.face != 0).then(|| {
-            let name = self.chat_name(ask.face);
+            let name = self.gift_peer_name(ask.face);
             div().mt(px(22.)).flex().justify_center().child(avatar(ask.face, &name, self.star_photo(ask.face).as_ref(), 80.))
         });
         let top = if face.is_some() { 0. } else { 28. };
         let price = ask.price.text().filter(|price| !ask.button.contains(price.as_str()) && !ask.words.contains(price.as_str()));
-        self.star_sheet(bill, cx)
+        // What costs nothing does not need the balance.
+        let sheet = match ask.face == 0 && ask.price == Sum::Free {
+            true => self.star_plain(bill, "", cx),
+            false => self.star_sheet(bill, cx),
+        };
+        let top = if ask.face == 0 && ask.price == Sum::Free { -20. } else { top };
+        sheet
             .children(face)
-            .child(title(&ask.title).pt(px(top)))
+            .child(title(&ask.title).pt(px(0.)).mt(px(top)))
             .child(centered(emoji::rich(&ask.words)))
             .children(price.map(|price| centered(emoji::text(&price)).text_color(c("windowBoldFg"))))
             .child(self.star_button(bill, ask.button.clone(), cx))

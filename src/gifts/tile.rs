@@ -98,7 +98,7 @@ impl Rustgram {
                 Some(corner().bg(ground).child(icon("dialogs_dialogs_pinned", white, pixels())))
             }
             None if tile.face != 0 => {
-                let name = self.chat_name(tile.face);
+                let name = self.gift_peer_name(tile.face);
                 Some(corner().child(avatar(tile.face, &name, self.star_photo(tile.face).as_ref(), 24.)))
             }
             None => None,

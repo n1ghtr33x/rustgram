@@ -122,7 +122,7 @@ impl Terms {
 
 /// The sum that was written. Toncoins have two digits after the point at the
 /// most; anything else is no sum rather than another one.
-fn typed(text: &str, ton: bool) -> Option<Sum> {
+pub(super) fn typed(text: &str, ton: bool) -> Option<Sum> {
     let text: String = text.chars().filter(|letter| !letter.is_whitespace()).collect();
     let digits = |part: &str| part.chars().all(|letter| letter.is_ascii_digit());
     let (whole, rest) = match text.split_once(['.', ',']) {
@@ -221,7 +221,7 @@ impl Rustgram {
     /// ShowTransferToBox: the last question, with the price
     pub(super) fn gift_transfer_to(&mut self, gift: &types::ReceivedGift, to: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(unique) = unique(gift) else { return };
-        let (called, recipient) = (name(unique), self.chat_name(to));
+        let (called, recipient) = (name(unique), self.gift_peer_name(to));
         let price = match gift.transfer_star_count {
             0 => Sum::Free,
             count => Sum::Stars(count),
@@ -252,7 +252,7 @@ impl Rustgram {
     pub(super) fn gift_buy(&mut self, view: &View, window: &mut Window, cx: &mut Context<Self>) {
         let Some((gift, price)) = unique(&view.gift).and_then(|gift| Some((gift, resale(gift)?))) else { return };
         let to = if view.to == 0 { self.me } else { view.to };
-        let (called, user, cost) = (name(gift), self.chat_name(to), price.text().unwrap_or_default());
+        let (called, user, cost) = (name(gift), self.gift_peer_name(to), price.text().unwrap_or_default());
         let own = to == self.me;
         let parts = [("name", format!("**{called}**")), ("user", format!("**{user}**")), ("price", cost.clone())];
         let parts = parts.each_ref().map(|(key, value)| (*key, value.as_str()));
@@ -280,7 +280,7 @@ impl Rustgram {
         let ask = Ask {
             face: 0,
             title: t("lng_gift_transfer_set_theme").trim_end_matches(['.', '\u{2026}']).into(),
-            words: tf("lng_chat_theme_gift_replace", &[("name", &format!("**{}**", self.chat_name(used)))]),
+            words: tf("lng_chat_theme_gift_replace", &[("name", &format!("**{}**", self.gift_peer_name(used)))]),
             button: t("lng_box_yes").into(),
             price: Sum::Free,
             act: Act::Theme { gift: Box::new(gift), chat },
@@ -331,7 +331,7 @@ impl Rustgram {
             return self.gift_do(serial, ask, window, cx);
         }
         // ShowOfferConfirmBox: what goes, and for how long
-        let user = self.chat_name(page.owner);
+        let user = self.gift_peer_name(page.owner);
         let parts = [("name", format!("**{called}**")), ("user", format!("**{user}**")), ("cost", format!("**{cost}**"))];
         let parts = parts.each_ref().map(|(key, value)| (*key, value.as_str()));
         let mut words = tf("lng_gift_offer_confirm_text", &parts);
@@ -376,7 +376,7 @@ impl Rustgram {
             return self.notify_user(t("lng_action_gift_offer_state_expired").into(), cx);
         }
         let from = self.chat(chat).map_or(chat, |chat| chat.peer);
-        let (called, user) = (name(&told.gift), self.chat_name(from));
+        let (called, user) = (name(&told.gift), self.gift_peer_name(from));
         let (price, cost) = (Sum::of(&told.price), worth(&told.price));
         let act = Act::Answer { message, accept };
         if !accept {
@@ -411,6 +411,14 @@ impl Rustgram {
         });
     }
 
+    fn gift_price_in(&mut self, serial: u64, ton: bool, cx: &mut Context<Self>) {
+        self.gift_turn(serial, cx, |page| {
+            if let Page::Price(page) = page {
+                page.ton = ton;
+            }
+        })
+    }
+
     pub(super) fn gift_price_box(&self, bill: &Bill, page: &Price, cx: &mut Context<Self>) -> Div {
         let (serial, own) = (bill.serial, !page.id.is_empty());
         let sum = typed(page.field.read(cx).text(), page.ton);
@@ -442,29 +450,39 @@ impl Rustgram {
             (true, false) => "lng_gift_sell_title",
             _ => "lng_gift_offer_title",
         };
-        let ton = div().px(px(24.)).pt(px(14.)).child(
-            checkbox("gift-only-ton", t("lng_gift_sell_only_ton").into(), page.ton, pixels())
-                .on_click(cx.listener(move |this, _, _, cx| this.gift_turn(serial, cx, |page| {
-                    if let Page::Price(page) = page {
-                        page.ton = !page.ton;
-                    }
-                }))),
-        );
+        let pill = |id: (&'static str, usize), on: bool, words: String| {
+            div()
+                .id(id)
+                .px(px(10.))
+                .py(px(4.))
+                .rounded_full()
+                .cursor_pointer()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(12.))
+                .text_color(c(if on { "activeButtonFg" } else { "windowSubTextFg" }))
+                .bg(c(if on { "activeButtonBg" } else { "windowBgOver" }))
+                .child(words)
+        };
+        // One who sells can refuse stars; one who offers chooses in what.
+        let ton = div().px(px(24.)).pt(px(14.));
+        let ton = match own {
+            true => ton.child(
+                checkbox("gift-only-ton", t("lng_gift_sell_only_ton").into(), page.ton, pixels()).on_click({
+                    let ton = !page.ton;
+                    cx.listener(move |this, _, _, cx| this.gift_price_in(serial, ton, cx))
+                }),
+            ),
+            false => ton.flex().gap(px(6.)).children([false, true].map(|ton| {
+                let words = t(if ton { "lng_suggest_options_ton_offer" } else { "lng_suggest_options_stars_offer" });
+                pill(("gift-offer-in", ton.into()), page.ton == ton, words.into())
+                    .on_click(cx.listener(move |this, _, _, cx| this.gift_price_in(serial, ton, cx)))
+            })),
+        };
         let spans = (!own).then(|| {
-            let user = self.chat_name(page.owner);
+            let user = self.gift_peer_name(page.owner);
             let all = SPANS.map(|hours| {
                 let on = page.lasts == hours;
-                div()
-                    .id(("gift-lasts", hours as usize))
-                    .px(px(10.))
-                    .py(px(4.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.))
-                    .text_color(c(if on { "activeButtonFg" } else { "windowSubTextFg" }))
-                    .bg(c(if on { "activeButtonBg" } else { "windowBgOver" }))
-                    .child(tn("lng_hours", hours.into(), &[]))
+                pill(("gift-lasts", hours as usize), on, tn("lng_hours", hours.into(), &[]))
                     .on_click(cx.listener(move |this, _, _, cx| this.gift_turn(serial, cx, |page| {
                         if let Page::Price(page) = page {
                             page.lasts = hours;

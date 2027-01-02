@@ -164,9 +164,9 @@ impl Rustgram {
         }
         let (price, _) = rise.price();
         let (act, done) = match rise.id.is_empty() {
-            false => (Act::Upgrade { id: rise.id, keep: rise.keep == Some(true) }, t("lng_gift_upgraded_title").to_string()),
+            false => (Act::Upgrade { id: rise.id, keep: rise.keep == Some(true) }, String::new()),
             true => {
-                let name = self.chat_name(rise.owner);
+                let name = self.gift_peer_name(rise.owner);
                 let about = if rise.owner < 0 { "lng_gift_upgrade_gifted_about_channel" } else { "lng_gift_upgrade_gifted_about" };
                 let done = format!("{}\n{}", t("lng_gift_upgrade_gifted_title"), tf(about, &[("name", &name)]));
                 (Act::Prepay { owner: rise.owner, hash: rise.hash }, done)
@@ -204,7 +204,7 @@ impl Rustgram {
 
     pub(super) fn gift_rise_box(&self, bill: &Bill, rise: &Rise, cx: &mut Context<Self>) -> Div {
         let serial = bill.serial;
-        let (own, name) = (!rise.id.is_empty(), self.chat_name(rise.owner));
+        let (own, name) = (!rise.id.is_empty(), self.gift_peer_name(rise.owner));
         let channel = rise.owner < 0;
         let head = t(if own { "lng_gift_upgrade_title" } else { "lng_gift_upgrade_preview_title" });
         let about = match (own, channel) {
@@ -221,7 +221,7 @@ impl Rustgram {
             Some(Cover { model: &model.sticker, symbol: &symbol.sticker, colors: &backdrop.colors, title: head.into(), about: about.clone() })
         });
         let sheet = match &example {
-            Some(example) => div().relative().flex().flex_col().pb(px(12.)).child(self.gift_cover(serial, example, 226., None, false, cx)),
+            Some(example) => div().relative().flex().flex_col().pb(px(12.)).child(self.gift_cover(serial, example, 250., None, false, cx)),
             None => self.star_plain(bill, head, cx).child(centered(emoji::text(&about))),
         };
         let parts: [(&str, &str, [&str; 3]); 3] = [

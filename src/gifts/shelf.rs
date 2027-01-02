@@ -555,7 +555,7 @@ impl Rustgram {
             _ if empty => t("lng_peer_gifts_empty_search").into(),
             _ if mine && shelf.peer > 0 => t("lng_peer_gifts_about_mine").into(),
             _ if mine => String::new(),
-            _ => tf("lng_peer_gifts_about", &[("user", &self.chat_name(shelf.peer))]),
+            _ => tf("lng_peer_gifts_about", &[("user", &self.gift_peer_name(shelf.peer))]),
         };
         let peer = shelf.peer;
         let told = shelf.told.filter(|_| mine).map(|on| {

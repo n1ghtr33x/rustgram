@@ -7,6 +7,7 @@ pub mod card;
 mod deal;
 mod demo;
 pub mod look;
+mod auction;
 mod market;
 mod note;
 mod rise;
@@ -38,9 +39,11 @@ use tdlib_rs::{
 #[derive(Default)]
 pub struct State {
     /// The menu over the card of a gift: the box and the place
-    menu: Option<(u64, Point<Pixels>)>,
+    pub menu: Option<(u64, Point<Pixels>)>,
     /// The collectible gift that somebody has put beside the name
     worn: HashMap<i64, i64>,
+    /// Who wants the button of a gift beside the field, and who takes any
+    wanted: HashMap<i64, (bool, bool)>,
     /// The gifts of the open profile
     pub shelf: Option<shelf::Shelf>,
     /// What the made-up people have
@@ -72,6 +75,10 @@ pub enum Page {
     Price(trade::Price),
     /// What others sell
     Market(market::Market),
+    /// Gifts that go to the highest bids
+    Auction(auction::Auction),
+    /// What the user has won there
+    Won(Vec<types::GiftAuctionAcquiredGift>),
 }
 
 impl Page {
@@ -82,6 +89,7 @@ impl Page {
             Self::To(to) => Some(to.query.clone()),
             Self::Write(letter) => Some(letter.field.clone()),
             Self::Price(price) => Some(price.field.clone()),
+            Self::Auction(auction) => auction.field(),
             _ => None,
         }
     }
@@ -100,8 +108,8 @@ pub enum Step {
     Forget,
     /// Somebody else gets it.
     Transfer,
-    /// It is put on sale, or its price changes.
-    Price,
+    /// It is put on sale, or, with true, its price changes.
+    Price(bool),
     Unlist,
     Buy,
     Offer,
@@ -173,6 +181,14 @@ pub fn name(gift: &types::UpgradedGift) -> String {
 }
 
 impl Rustgram {
+    /// A person or a channel; the user is not “Saved Messages” here.
+    fn gift_peer_name(&self, id: i64) -> String {
+        match self.people.get(&id).filter(|person| id == self.me && !person.name.is_empty()) {
+            Some(me) => me.name.clone(),
+            None => self.chat_name(id),
+        }
+    }
+
     /// What the box with this number shows, if it is about gifts
     fn gift_page(&mut self, serial: u64) -> Option<&mut Page> {
         match &mut self.star_bill(serial)?.page {
@@ -211,7 +227,8 @@ impl Rustgram {
             Page::Ask(ask) => self.gift_do(serial, ask, window, cx),
             Page::Write(letter) => self.gift_send(serial, letter, window, cx),
             // A row or a tile is pressed there, and no button.
-            Page::To(_) | Page::Shop(_) | Page::Market(_) | Page::Variants(_) => {}
+            Page::To(_) | Page::Shop(_) | Page::Market(_) | Page::Variants(_) | Page::Won(_) => {}
+            Page::Auction(auction) => self.gift_auction_press(serial, auction, window, cx),
             Page::Rise(rise) => self.gift_risen(serial, rise, window, cx),
             Page::Price(price) => self.gift_priced(serial, price, window, cx),
             Page::Wear(view) => {
@@ -238,6 +255,8 @@ impl Rustgram {
             Page::Variants(page) => self.gift_variants_box(bill, page, cx),
             Page::Price(price) => self.gift_price_box(bill, price, cx),
             Page::Market(market) => self.gift_market_box(bill, market, cx),
+            Page::Auction(auction) => self.gift_auction_box(bill, auction, cx),
+            Page::Won(won) => self.gift_won_box(bill, won, cx),
         }
     }
 
@@ -296,7 +315,7 @@ impl Rustgram {
                 self.section_forward();
                 self.open_peer(*chat, window, cx);
             }
-            Act::Send { .. } | Act::Offer { .. } => self.gift_sent(window, cx),
+            Act::Send { .. } | Act::Offer { .. } | Act::Bid { .. } => self.gift_sent(window, cx),
             _ => {
                 // The card of a gift that was given away, or has become another
                 // one, says what is not so any more.

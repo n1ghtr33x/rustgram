@@ -18,7 +18,7 @@ use crate::{
 };
 use std::collections::HashMap;
 use tdlib_rs::{
-    enums::{GiftForResaleOrder, MessageContent as Content, UpgradedGiftAttributeId as Id, GiftPurchaseOfferState, SentGift, StickerFormat, StickerFullType, UpgradedGiftAttributeRarity, UpgradedGiftOrigin},
+    enums::{AuctionState, GiftForResaleOrder, MessageContent as Content, UpgradedGiftAttributeId as Id, GiftPurchaseOfferState, SentGift, StickerFormat, StickerFullType, UpgradedGiftAttributeRarity, UpgradedGiftOrigin},
     types,
 };
 
@@ -32,6 +32,8 @@ const CHANNEL: i64 = -9600;
 pub struct Made {
     pub gifts: HashMap<i64, Vec<types::ReceivedGift>>,
     pub collections: Vec<types::GiftCollection>,
+    /// What the user has put on the gift of the auction, and for whom
+    pub bid: Option<(i64, i64)>,
 }
 
 impl Made {
@@ -88,7 +90,7 @@ pub fn gift(id: i64, file: i32, stars: i64, left: Option<(i32, i32)>) -> types::
 /// What the made-up shop sells
 pub fn shop() -> Vec<types::AvailableGift> {
     let sold = |gift: types::Gift, resale_count, min_resale_star_count| types::AvailableGift {
-        title: String::new(),
+        title: "Космический кот".into(),
         gift,
         resale_count,
         min_resale_star_count,
@@ -99,6 +101,7 @@ pub fn shop() -> Vec<types::AvailableGift> {
         sold(gift(2, 2, 200, Some((12_400, 100_000))), 0, 0),
         sold(gift(3, 3, 500, Some((0, 5_000))), 12, 700),
         sold(gift(4, 2, 300, Some((0, 2_000))), 0, 0),
+        sold(auction(None).gift, 0, 0),
         sold(premium, 0, 0),
         sold(gift(5, 3, 15, None), 0, 0),
         sold(gift(6, 2, 25, None), 0, 0),
@@ -118,6 +121,54 @@ pub fn premium() -> Vec<types::PremiumGiftPaymentOption> {
             sticker: Some(sticker(3)),
         })
         .into()
+}
+
+/// A round of an auction that goes on, with somebody's bid in it
+pub fn auction(own: Option<(i64, i64)>) -> types::GiftAuctionState {
+    let now = model::now() as i32;
+    let bid = |star_count, position| types::AuctionBid { star_count, bid_date: now - 500, position };
+    let bid_levels = vec![bid(2_400, 1), bid(1_800, 2), bid(1_500, 3), bid(900, 10), bid(300, 50)];
+    types::GiftAuctionState {
+        gift: types::Gift {
+            auction_info: Some(types::GiftAuction { id: "demo".into(), gifts_per_round: 10, start_date: now - 7_200 }),
+            ..gift(9, 2, 250, Some((180, 300)))
+        },
+        state: AuctionState::Active(types::AuctionStateActive {
+            start_date: now - 7_200,
+            end_date: now + 5 * 3_600,
+            min_bid: 250,
+            bid_levels,
+            top_bidder_user_ids: vec![3, 13, FRIEND],
+            rounds: vec![types::AuctionRound { number: 1, duration: 3_600, extend_time: 60, top_winner_count: 3 }],
+            current_round_end_date: now + 1_500,
+            current_round_number: 3,
+            total_round_count: 30,
+            distributed_item_count: 120,
+            left_item_count: 180,
+            acquired_item_count: 2,
+            user_bid: own.map(|(star_count, to)| types::UserAuctionBid {
+                star_count,
+                bid_date: now - 60,
+                next_bid_star_count: star_count.saturating_add(50),
+                owner_id: crate::stars::sender(to, true),
+                was_returned: false,
+            }),
+        }),
+    }
+}
+
+pub fn won() -> Vec<types::GiftAuctionAcquiredGift> {
+    let one = |auction_round_number, star_count, text: &str| types::GiftAuctionAcquiredGift {
+        receiver_id: crate::stars::sender(FRIEND, true),
+        date: (model::now() - 5_000) as i32,
+        star_count,
+        auction_round_number,
+        auction_round_position: 4,
+        unique_gift_number: 0,
+        text: types::FormattedText { text: text.into(), entities: Vec::new() },
+        is_private: false,
+    };
+    vec![one(1, 1_200, "С праздником!"), one(2, 950, "")]
 }
 
 /// What a gift may become
@@ -255,6 +306,7 @@ fn shelf(owner: i64) -> Vec<types::ReceivedGift> {
         let mut gift = unique(number);
         gift.owner_id = Some(crate::stars::sender(owner, owner > 0));
         gift.resale_parameters = price;
+        // One of them is the theme of a chat already.
         gift.used_theme_chat_id = if number == 77 { FRIEND } else { 0 };
         SentGift::Upgraded(types::SentGiftUpgraded { gift })
     };
@@ -393,13 +445,15 @@ impl Rustgram {
         let me = self.me;
         let own = shelf(me);
         let friends = shelf(FRIEND).into_iter().filter(|gift| gift.is_saved).collect();
-        // One of them is the theme of a chat already.
+        // She wants the button beside the field.
+        self.gifts.wanted.insert(FRIEND, (true, true));
         self.gifts.demo = Made {
             gifts: HashMap::from([(me, own), (FRIEND, friends), (CHANNEL, shelf(CHANNEL))]),
             collections: vec![
                 types::GiftCollection { id: 1, name: "Коты".into(), icon: None, gift_count: 2 },
                 types::GiftCollection { id: 2, name: "На память".into(), icon: None, gift_count: 1 },
             ],
+            bid: None,
         };
         let mut chat = Chat::new(FRIEND, ChatKind::Private, name);
         (chat.loaded, chat.complete, chat.start, chat.joined) = (true, true, 0, true);
@@ -454,6 +508,10 @@ impl Rustgram {
                     told.content = std::sync::Arc::new(Content::MessageUpgradedGiftPurchaseOffer(offer));
                 }
             }
+            Act::Bid { total, letter, .. } => {
+                let to = letter.as_ref().map(|(to, ..)| *to).or(self.gifts.demo.bid.map(|(_, to)| to));
+                self.gifts.demo.bid = Some((*total, to.unwrap_or(self.me)));
+            }
             Act::Theme { gift, chat } => self.demo_gift_look(*chat, gift),
             _ => {}
         }
@@ -462,11 +520,16 @@ impl Rustgram {
         {
             self.demo_gift_came(sold.gift, *to, text.clone());
         }
+        self.rebuild();
         match ask.price {
             Sum::Stars(price) => self.stars.own = Some(self.stars.balance() - Amount::whole(price)),
             Sum::Ton(price) => self.stars.ton = self.stars.ton.map(|own| own - words::cents(price)),
             Sum::Free => {}
         }
+    }
+
+    pub(super) fn gift_demo_auction(&self) -> types::GiftAuctionState {
+        auction(self.gifts.demo.bid)
     }
 
     fn demo_gift_gone(&mut self, id: &str) -> Option<types::ReceivedGift> {

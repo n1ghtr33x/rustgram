@@ -191,7 +191,7 @@ pub fn steps(view: &View, worn: i64) -> Vec<Step> {
         steps.push(Step::Wear(worn != unique.id));
         // Only its owner sells it, and no channel does.
         if view.owner > 0 {
-            steps.push(Step::Price);
+            steps.push(Step::Price(unique.resale_parameters.is_some()));
             if unique.resale_parameters.is_some() {
                 steps.push(Step::Unlist);
             }
@@ -247,7 +247,10 @@ pub fn look_of(step: &Step) -> (&'static str, &'static str) {
         Step::Forget => ("menu_delete", t("lng_gift_unique_info_remove_title")),
         Step::Theme => ("menu_colors", t("lng_gift_transfer_set_theme")),
         Step::Transfer => ("chat_input_replace", t("lng_gift_transfer_button")),
-        Step::Price => ("menu_tag_sell", t("lng_gift_transfer_sell")),
+        Step::Price(listed) => {
+            let words = if *listed { "lng_gift_transfer_update" } else { "lng_gift_transfer_sell" };
+            ("menu_tag_sell", t(words))
+        }
         Step::Unlist => ("menu_tag_remove", t("lng_gift_transfer_unlist")),
         Step::Offer => ("menu_earn", t("lng_gift_offer_button")),
         // They are never in a menu.
@@ -350,8 +353,8 @@ impl Rustgram {
         let called = unique.as_ref().map(name).unwrap_or_default();
         match step {
             Step::Sell => {
-                let from = gift.sender_id.as_ref().map_or(String::new(), |from| self.chat_name(sender_id(from)));
-                let channel = (view.owner < 0).then(|| self.chat_name(view.owner));
+                let from = gift.sender_id.as_ref().map_or(String::new(), |from| self.gift_peer_name(sender_id(from)));
+                let channel = (view.owner < 0).then(|| self.gift_peer_name(view.owner));
                 self.gift_ask(deal::ask_sell(id, gift.sell_star_count, &from, channel.as_deref()), window, cx);
             }
             Step::Show(on) => self.gift_keep(serial, &view, on, window, cx),
@@ -364,7 +367,7 @@ impl Rustgram {
             }
             Step::Wear(on) => self.gift_wear(&view, on, window, cx),
             Step::Transfer => self.gift_transfer(&view, window, cx),
-            Step::Price => self.gift_price(&view, true, window, cx),
+            Step::Price(_) => self.gift_price(&view, true, window, cx),
             Step::Offer => self.gift_price(&view, false, window, cx),
             Step::Unlist => self.gift_unlist(&view, window, cx),
             Step::Buy => self.gift_buy(&view, window, cx),
@@ -566,7 +569,7 @@ impl Rustgram {
     fn gift_actions(&self, serial: u64, steps: &[Step], cx: &mut Context<Self>) -> Option<Div> {
         let shown: Vec<Step> = steps
             .iter()
-            .filter(|step| matches!(step, Step::Transfer | Step::Wear(_) | Step::Price))
+            .filter(|step| matches!(step, Step::Transfer | Step::Wear(_) | Step::Price(_)))
             .cloned()
             .collect();
         if shown.is_empty() {
@@ -672,8 +675,8 @@ impl Rustgram {
 
     /// Who gave it to whom before it became what it is
     fn gift_first(&self, first: &types::UpgradedGiftOriginalDetails) -> String {
-        let (to, date) = (self.chat_name(sender_id(&first.receiver_id)), day_label(first.date.into()));
-        let from = first.sender_id.as_ref().map(|from| self.chat_name(sender_id(from)));
+        let (to, date) = (self.gift_peer_name(sender_id(&first.receiver_id)), day_label(first.date.into()));
+        let from = first.sender_id.as_ref().map(|from| self.gift_peer_name(sender_id(from)));
         let said = first.text.text.as_str();
         match (&from, said.is_empty()) {
             (Some(from), true) => tf("lng_gift_unique_info_sender", &[("from", from), ("recipient", &to), ("date", &date)]),
@@ -704,7 +707,7 @@ impl Rustgram {
             _ if view.sent && gift.sell_star_count > 0 => tn(
                 "lng_action_gift_sent_text",
                 gift.sell_star_count,
-                &[("user", &format!("**{}**", self.chat_name(view.owner)))],
+                &[("user", &format!("**{}**", self.gift_peer_name(view.owner)))],
             ),
             _ => String::new(),
         };
@@ -729,7 +732,11 @@ impl Rustgram {
             let all = grouped(limits.total_count.max(0) as u128);
             rows.push(("lng_gift_availability", Cell::Text(match limits.remaining_count {
                 0 => tf("lng_gift_availability_none", &[("amount", &all)]),
-                left => tn("lng_gift_availability_left", left.into(), &[("amount", &all)]),
+                left => tn("lng_gift_availability_left", left.into(), &[("amount", &all)]).replacen(
+                    &left.to_string(),
+                    &grouped(left.max(0) as u128),
+                    1,
+                ),
             })));
         }
         if view.mine && !gift.received_gift_id.is_empty() {
@@ -828,7 +835,7 @@ mod tests {
 
     #[test]
     fn only_the_owner_does_something_with_a_gift() {
-        let own = [Step::Pin(true), Step::Link, Step::Show(false), Step::Theme, Step::Wear(true), Step::Price];
+        let own = [Step::Pin(true), Step::Link, Step::Show(false), Step::Theme, Step::Wear(true), Step::Price(false)];
         assert_eq!(steps(&view(|_| ()), 0), own);
         assert!(steps(&view(|gift| gift.can_be_transferred = true), 0).contains(&Step::Transfer));
         assert_eq!(steps(&view(|gift| gift.is_pinned = true), 7)[..2], [Step::Pin(false), Step::Link]);

@@ -53,9 +53,9 @@ pub struct Market {
 
 /// How they are sorted: by price, by date, by number
 const ORDERS: [&str; 3] = [
-    "lng_gift_resale_sort_price",
-    "lng_gift_resale_sort_date",
-    "lng_gift_resale_sort_number",
+    "lng_gift_resale_price",
+    "lng_gift_resale_date",
+    "lng_gift_resale_number",
 ];
 
 fn model(one: &types::UpgradedGiftModelCount) -> Id {
@@ -286,7 +286,7 @@ impl Rustgram {
             0 => t("lng_gift_resale_count_none").to_string(),
             total => tn("lng_gift_resale_count", total.into(), &[]),
         };
-        let name = if market.title.is_empty() { t("lng_gift_stars_resale").to_string() } else { market.title.clone() };
+        let name = if market.title.is_empty() { t("lng_gift_stars_tabs_collectibles").to_string() } else { market.title.clone() };
         self.star_sheet(bill, cx)
             .child(
                 div()
