@@ -40,6 +40,8 @@ pub enum Why {
     Message(String),
     Messages,
     Media,
+    /// A gift, or something that is done with one
+    Gift,
 }
 
 impl Why {
@@ -51,7 +53,7 @@ impl Why {
             Self::Bot(name) => named("lng_credits_small_balance_about", "bot", name),
             Self::Message(name) => named("lng_credits_small_balance_for_message", "user", name),
             Self::Messages => t("lng_credits_small_balance_for_messages").into(),
-            Self::Own | Self::Media => t("lng_credits_small_balance_fallback").into(),
+            Self::Own | Self::Media | Self::Gift => t("lng_credits_small_balance_fallback").into(),
         }
     }
 }

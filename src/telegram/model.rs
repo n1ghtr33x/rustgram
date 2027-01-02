@@ -361,6 +361,8 @@ pub struct Message {
     pub card: Option<Card>,
     /// The photos and videos that cost stars; the first one is `media` too.
     pub paid: Option<crate::stars::post::Paid>,
+    /// A gift, shown as a card under the words
+    pub gift: Option<crate::gifts::Told>,
     /// Links and formatting of `text`
     pub entities: Vec<Entity>,
     pub buttons: Vec<Vec<Button>>,

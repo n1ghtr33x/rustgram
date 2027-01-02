@@ -109,6 +109,10 @@ pub enum Cell {
     /// A message, by its chat
     Post(i64, i64),
     Link(String),
+    /// How rare something is, after its name
+    Tagged(String, String),
+    /// What can be done about it, as a small button after the words
+    Step(String, String, crate::gifts::Step),
 }
 
 /// One transaction
@@ -923,7 +927,7 @@ impl Rustgram {
     }
 
     /// AddCreditsHistoryEntryTable: names on a darker side, with lines between
-    fn star_table(&self, serial: u64, rows: Vec<(&'static str, Cell)>, cx: &mut Context<Self>) -> Div {
+    pub fn star_table(&self, serial: u64, rows: Vec<(&'static str, Cell)>, cx: &mut Context<Self>) -> Div {
         let last = rows.len().saturating_sub(1);
         let rows = rows.into_iter().enumerate().map(|(at, (name, cell))| {
             let press = move |el: gpui::Stateful<Div>, act: fn(&mut Self, Cell, &mut Window, &mut Context<Self>), cell: Cell, cx: &mut Context<Self>| {
@@ -935,7 +939,19 @@ impl Rustgram {
                 ))
             };
             let value = div().id(("star-cell", at)).min_w_0();
+            let pill = || {
+                // starGiftSmallButton: 12 semibold on a light ground
+                let pill = div().id(("star-step", at)).flex_none().px(px(6.)).rounded_full().bg(c("lightButtonBgOver"));
+                pill.text_color(c("lightButtonFg")).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
+            };
+            let row = |value: gpui::Stateful<Div>| value.flex().flex_wrap().items_center().gap(px(6.));
             let value = match cell {
+                Cell::Tagged(text, rare) => row(value).child(emoji::text(&text)).child(pill().child(rare)),
+                Cell::Step(text, words, step) => row(value).child(emoji::text(&text)).child(
+                    pill().cursor_pointer().hover(|s| s.bg(c("lightButtonBgRipple"))).child(emoji::text(&words)).on_click(
+                        cx.listener(move |this, _, window, cx| this.gift_step(serial, step.clone(), window, cx)),
+                    ),
+                ),
                 Cell::Text(text) if name == ID => value
                     .cursor_pointer()
                     .text_size(px(11.))
@@ -946,7 +962,9 @@ impl Rustgram {
                     })),
                 Cell::Text(text) => value.child(emoji::text(&text)),
                 Cell::Peer(id) => {
-                    let name = self.chat_name(id);
+                    // The chat with oneself has another name than the person.
+                    let own = self.people.get(&id).filter(|_| id == self.me).map(|person| person.name.clone());
+                    let name = own.filter(|name| !name.is_empty()).unwrap_or_else(|| self.chat_name(id));
                     let face = avatar(id, &name, self.star_photo(id).as_ref(), 18.);
                     let value = value.flex().items_center().gap(px(6.)).child(face);
                     let value = value.child(div().min_w_0().truncate().child(emoji::text(&name)));
@@ -972,7 +990,8 @@ impl Rustgram {
             div()
                 .flex()
                 .when(at != last, |el| el.border_b_1().border_color(c("inputBorderFg")))
-                .child(
+                // Words of somebody take the whole width.
+                .children((!name.is_empty()).then(|| {
                     div()
                         .flex_none()
                         .w(px(124.))
@@ -982,8 +1001,8 @@ impl Rustgram {
                         .border_r_1()
                         .border_color(c("inputBorderFg"))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(t(name)),
-                )
+                        .child(t(name))
+                }))
                 .child(div().flex_1().min_w_0().px(px(12.)).py(px(8.)).child(value))
         });
         let table = div().rounded(px(6.)).overflow_hidden().border_1().border_color(c("inputBorderFg"));

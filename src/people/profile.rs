@@ -89,6 +89,8 @@ pub enum Section {
     OldStories,
     /// Songs that a person shows
     Tunes,
+    /// What somebody has been given
+    Gifts,
 }
 
 impl Section {
@@ -114,6 +116,7 @@ impl Section {
             Self::Groups => "info_common_groups",
             Self::Stories => "info_media_stories",
             Self::OldStories => "info_stories_archive",
+            Self::Gifts => "chat_input_gift",
         }
     }
 
@@ -130,6 +133,7 @@ impl Section {
             Self::Stories => t("lng_archive_hint_section_3"),
             Self::OldStories => t("lng_export_option_stories"),
             Self::Tunes => t("lng_all_music"),
+            Self::Gifts => t("lng_peer_gifts_title"),
         }
     }
 
@@ -148,6 +152,7 @@ impl Section {
             Self::Stories => "own_word_stories",
             Self::OldStories => "own_word_archived_stories",
             Self::Tunes => "own_word_profile_songs",
+            Self::Gifts => "own_word_gifts",
         };
         format!("{n} {}", crate::kit::lang::word(n, forms))
     }
@@ -169,7 +174,7 @@ impl Section {
                     || matches!(&message.card, Some(card) if matches!(card.kind, CardKind::Voice { .. }))
             }
             Self::Links => find_link(&message.text).is_some(),
-            Self::Groups | Self::Stories | Self::OldStories | Self::Tunes => false,
+            Self::Groups | Self::Stories | Self::OldStories | Self::Tunes | Self::Gifts => false,
         }
     }
 }
@@ -298,7 +303,7 @@ impl Rustgram {
             peer,
             since: Instant::now(),
             user,
-            gifts: if self.td.is_none() && person { 2 } else { 0 },
+            gifts: if self.td.is_none() { self.gift_demo_count(user) } else { 0 },
             blocked: false,
             personal: 0,
             lines: Vec::new(),
@@ -651,9 +656,9 @@ impl Rustgram {
         };
         let clickable = |el: Stateful<Div>| el.cursor_pointer().hover(|s| s.bg(c("windowBgOver")));
         let gifts = (profile.gifts > 0).then(|| {
-            let forms = "own_word_gifts";
-            let label = format!("{} {} 🎁", profile.gifts, crate::kit::lang::word(profile.gifts, forms));
-            row("gifts", "chat_input_gift", label, "windowBoldFg")
+            let label = format!("{} 🎁", Section::Gifts.counted(profile.gifts));
+            clickable(row("gifts", Section::Gifts.icon(), label, "windowBoldFg"))
+                .on_click(cx.listener(|this, _, _, cx| this.open_section(Section::Gifts, cx)))
         });
         let (scroll, roll) = (profile.scroll.clone(), profile.roll.clone());
         if let Some((start, from, to)) = roll.get() {

@@ -55,7 +55,12 @@ pub struct Paying((i32, String));
 
 impl Paying {
     pub fn begin(client: i32, invoice: &InputInvoice) -> Option<Self> {
-        let key = (client, format!("{invoice:?}"));
+        Self::of(client, format!("{invoice:?}"))
+    }
+
+    /// The same for what has no invoice, by a name of its own
+    pub fn of(client: i32, what: String) -> Option<Self> {
+        let key = (client, what);
         PAYING.with_borrow_mut(|all| all.insert(key.clone())).then_some(Self(key))
     }
 }
@@ -100,6 +105,7 @@ pub enum Page {
     Fee(messages::Fee),
     Earn(Box<earn::Earn>),
     Withdraw(earn::Withdraw),
+    Gift(Box<crate::gifts::Page>),
 }
 
 /// A question whether to give stars for something. SendCreditsBox and
@@ -136,7 +142,8 @@ pub enum Then {
 impl Bill {
     /// What makes two of them the same box
     pub fn kind(&self) -> impl PartialEq + use<> {
-        std::mem::discriminant(&self.page)
+        let gift = if let Page::Gift(page) = &self.page { Some(std::mem::discriminant(&**page)) } else { None };
+        (std::mem::discriminant(&self.page), gift)
     }
 
     /// Where the keys go when it opens
@@ -145,6 +152,7 @@ impl Bill {
             Page::Price(field) | Page::Friends(field) => Some(field.clone()),
             Page::Withdraw(withdraw) => Some(withdraw.first()),
             Page::Invoice(check) => check.first_field(),
+            Page::Gift(page) => page.field(),
             _ => None,
         };
         field.map(|field| field.focus_handle(cx))
@@ -321,6 +329,7 @@ impl Rustgram {
             Page::Price(field) => self.star_set_price(serial, field, window, cx),
             Page::Fee(fee) => self.star_drop_fee(serial, fee, window, cx),
             Page::Withdraw(withdraw) => self.star_withdraw(serial, withdraw, window, cx),
+            Page::Gift(page) => self.gift_press(serial, *page, window, cx),
             Page::TopUp(_) | Page::Friends(_) | Page::Deal(_) | Page::Earn(_) => self.star_close(serial, window, cx),
         }
     }
@@ -498,6 +507,7 @@ impl Rustgram {
             Page::Fee(fee) => self.fee_box(bill, fee, cx),
             Page::Earn(earn) => self.earn_box(bill, earn, cx),
             Page::Withdraw(withdraw) => self.withdraw_box(bill, withdraw, cx),
+            Page::Gift(page) => self.gift_box(bill, page, cx),
         }
     }
 

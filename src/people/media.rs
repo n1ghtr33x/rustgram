@@ -175,6 +175,17 @@ pub struct Looking {
 }
 
 impl Looking {
+    /// For the bar over a section that draws itself
+    pub fn scrolled(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
+    /// The menu of a gift, by its place among the others: messages have
+    /// numbers over zero.
+    pub fn gift_menu(&mut self, at: usize) {
+        self.menu = Some(-(at as i64) - 1);
+    }
+
     /// One step out of what is done in a section: the choice goes first, then
     /// the search. Returns whether there was one.
     pub fn back(&mut self) -> bool {
@@ -286,6 +297,9 @@ impl Rustgram {
         if section == Section::Stories {
             self.load_albums(peer, cx);
         }
+        if section == Section::Gifts {
+            self.gifts.shelf = None;
+        }
         self.media_again(cx);
     }
 
@@ -322,7 +336,7 @@ impl Rustgram {
         if self.profile.as_ref().is_none_or(|profile| profile.loading) {
             return;
         }
-        if self.load_album(cx) || self.load_songs(cx) {
+        if self.load_album(cx) || self.load_songs(cx) || self.gift_load(cx) {
             return;
         }
         let Some(client) = self.client() else { return };
@@ -616,6 +630,13 @@ impl Rustgram {
             return Some(popup(at, vec![item], shut));
         }
         let (peer, id) = (profile.peer, profile.media.menu?);
+        if profile.section == Some(Section::Gifts) {
+            let items = match id {
+                0 => self.gift_shelf_menu(scale, cx),
+                _ => self.gift_one_menu((-id - 1) as usize, scale, cx),
+            };
+            return Some(popup(at, items, shut));
+        }
         if id == 0 {
             return Some(popup(at, self.media_own_menu(profile, scale, cx), shut));
         }
@@ -769,7 +790,7 @@ impl Rustgram {
                         .on_click(cx.listener(|this, _, window, cx| this.media_find(window, cx))),
                 )
             })
-            .when(section.is_grid() || section == Section::Voices, |el| {
+            .when(section.is_grid() || matches!(section, Section::Voices | Section::Gifts), |el| {
                 el.child(top_button("shared-more", "title_menu_dots", scale).on_click(cx.listener(
                     |this, event: &ClickEvent, _, cx| {
                         if let Some(profile) = &mut this.profile {
@@ -798,6 +819,9 @@ impl Rustgram {
     ) -> AnyElement {
         let base = div().id("section").flex_1().min_h_0().overflow_y_scroll().track_scroll(&profile.media.scroll).pb(px(2.));
         profile.media.width.set(width);
+        if section == Section::Gifts {
+            return self.gift_shelf(profile, base, width, cx);
+        }
         let album = matches!(section, Section::Stories | Section::OldStories);
         let grid = section.is_grid();
         let Grid { columns, side } = Grid::new(section, width, ZOOM.get());

@@ -312,6 +312,7 @@ pub struct Rustgram {
     /// What is paid when the card is known
     pub bill: Option<u64>,
     pub stars: crate::stars::State,
+    pub gifts: crate::gifts::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
     pub stories: Vec<Stories>,
@@ -622,6 +623,7 @@ impl Rustgram {
             bots: Default::default(),
             bill: None,
             stars: Default::default(),
+            gifts: Default::default(),
             start_param: None,
             stories: Vec::new(),
             story: None,

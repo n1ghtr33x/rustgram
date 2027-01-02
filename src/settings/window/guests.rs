@@ -128,7 +128,7 @@ impl Rustgram {
     }
 
     /// Says that a setting is for those with Premium, if the user has none.
-    fn premium_missing(&mut self, text: &'static str, cx: &mut Context<Self>) -> bool {
+    pub fn premium_missing(&mut self, text: &'static str, cx: &mut Context<Self>) -> bool {
         let missing = !self.may_have_status();
         if missing {
             self.notify_user(tf(text, &[("link", t("lng_settings_generic_subscribe_link"))]), cx);

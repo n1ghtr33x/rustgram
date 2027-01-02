@@ -303,7 +303,13 @@ pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)>
             Some((media, still.into_iter().chain([&sticker.sticker]).collect()))
         }
         MessageContent::MessageGift(m) => gift_media(Some(&m.gift.sticker)),
-        MessageContent::MessageUpgradedGift(m) => gift_media(Some(&m.gift.model.sticker)),
+        MessageContent::MessageUpgradedGift(m) => {
+            let (media, mut files) = gift_media(Some(&m.gift.model.sticker))?;
+            // The symbol is strewn over the card.
+            files.extend(still_thumbnail(&m.gift.symbol.sticker).or(Some(&m.gift.symbol.sticker.sticker)));
+            Some((media, files))
+        }
+        MessageContent::MessageGiftedTon(m) => gift_media(m.sticker.as_ref()),
         MessageContent::MessageGiftedPremium(m) => gift_media(m.sticker.as_ref()),
         MessageContent::MessageGiftedStars(m) => gift_media(m.sticker.as_ref()),
         MessageContent::MessagePremiumGiftCode(m) => gift_media(m.sticker.as_ref()),
@@ -380,7 +386,7 @@ pub fn section_filter(section: Section) -> SearchMessagesFilter {
         Section::Voices => SearchMessagesFilter::VoiceAndVideoNote,
         Section::Music => SearchMessagesFilter::Audio,
         Section::Gifs => SearchMessagesFilter::Animation,
-        Section::Groups | Section::Stories | Section::OldStories | Section::Tunes => {
+        Section::Groups | Section::Stories | Section::OldStories | Section::Tunes | Section::Gifts => {
             SearchMessagesFilter::Empty
         }
     }
@@ -607,6 +613,9 @@ pub fn fill(message: &mut Message, content: &MessageContent) {
         MessageContent::MessagePaidMedia(m) => Some(crate::stars::post::Paid::read(m)),
         _ => None,
     };
+    // The names of the two sides stay when something is done with the gift.
+    let with = message.gift.take().map(|told| told.with).unwrap_or_default();
+    message.gift = crate::gifts::Told::read(content).map(|told| crate::gifts::Told { with, ..told });
     message.page = crate::messages::previews::page(content).map(|(page, _)| page);
     message.poll = None;
     message.story = None;
@@ -720,6 +729,11 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
                 .map(|person| person.name.clone())
                 .or_else(|| chat().map(|chat| chat.title.clone()))
         };
+        if let Some(told) = &mut message.gift {
+            let id = told.other(m.is_outgoing);
+            let first = people.get(&id).map(|person| person.first.clone()).filter(|name| !name.is_empty());
+            told.with = first.or_else(|| known(id)).unwrap_or_default();
+        }
         let said = |id: i64| {
             let chat = chats.iter().find(|chat| chat.id == m.chat_id)?;
             chat.messages.iter().find(|message| message.id == id).map(Message::preview)

@@ -65,6 +65,9 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
         MessageSender::User(user) => person(user.user_id),
         MessageSender::Chat(chat) => person(chat.chat_id),
     };
+    if let Some(text) = crate::gifts::words::line(content, scene) {
+        return Some((text, 0));
+    }
     let text = match content {
         Content::MessageBasicGroupChatCreate(m) => {
             format!("{} «{}»", act(t("own_created_the_group"), t("own_created_the_group_2")), m.title)
@@ -177,25 +180,10 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
             };
             say("own_it_is_between_and", &[("value", &sender(&m.traveler_id)), ("value2", &sender(&m.watcher_id)), ("far", &far)])
         }
-        Content::MessageGiftedPremium(m) => with_text(
-            say("own_telegram_premium_for", &[("value", &act(t("own_gave"), t("own_gave_2"))), ("value2", &time(m.month_count, m.day_count))]),
-            &m.text,
-        ),
         Content::MessagePremiumGiftCode(m) => with_text(
             say("own_a_code_for_telegram", &[("value", &time(m.month_count, m.day_count))]),
             &m.text,
         ),
-        Content::MessageGiftedStars(m) => {
-            format!("{} {}", act(t("own_gave"), t("own_gave_2")), stars(m.star_count))
-        }
-        Content::MessageGift(m) => with_text(
-            say("own_a_gift_for", &[("value", &act(t("own_sent"), t("own_sent_2"))), ("value2", &stars(m.gift.star_count))]),
-            &m.text,
-        ),
-        Content::MessageUpgradedGift(m) => {
-            let gift = format!("«{} #{}»", m.gift.title, m.gift.number);
-            format!("{} {gift}", act(t("own_sent_a_rare_gift"), t("own_sent_a_rare_gift_2")))
-        }
         Content::MessageGiveawayCreated(_) => t("own_a_giveaway_has_started").into(),
         Content::MessageGiveawayCompleted(m) => {
             let count = m.winner_count;

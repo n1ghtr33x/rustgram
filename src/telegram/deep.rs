@@ -36,6 +36,10 @@ enum Place {
     Me,
     Language(String),
     Wallpaper(String),
+    /// A collectible gift, by its name
+    Gift(String),
+    /// A link that gives Premium
+    GiftCode(String),
     /// What Telegram, or nobody here, can do with it
     Told(String),
     /// Nothing that can be shown here
@@ -110,6 +114,8 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MyProfilePage(_) => Place::Me,
         Kind::LanguagePack(link) => Place::Language(link.language_pack_id),
         Kind::Background(link) => Place::Wallpaper(link.background_name),
+        Kind::UpgradedGift(link) => Place::Gift(link.name),
+        Kind::PremiumGiftCode(link) => Place::GiftCode(link.code),
         // internalLinkTypeTheme: «TDLib has no theme support yet»
         Kind::Theme(_) => Place::Told(t("own_link_theme").into()),
         // HandleUnknown: Telegram knows what to say about links that came later.
@@ -194,6 +200,8 @@ impl Rustgram {
             Place::Me => self.open_profile(self.me, cx),
             Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
+            Place::Gift(name) => self.gift_open_link(name, window, cx),
+            Place::GiftCode(code) => self.gift_open_code(code, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {
                 // Pages of Telegram's site and what is not supported here
@@ -237,6 +245,7 @@ impl Rustgram {
             }
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
+            "nft" => Kind::UpgradedGift(types::InternalLinkTypeUpgradedGift { name: either(said("slug")) }),
             "addtheme" => Kind::Theme(types::InternalLinkTypeTheme { theme_name: either(said("slug")) }),
             "resolve" if query.contains("startapp") => {
                 return self.open_app_link(said("domain"), None, said("startapp"), hidden, window, cx);
@@ -319,6 +328,8 @@ mod tests {
         let link = types::InternalLinkTypeStarPurchase { star_count: 50, purpose: "subs".into() };
         assert!(matches!(now(Kind::StarPurchase(link)), Place::Stars(50)));
         assert!(matches!(now(Kind::RestorePurchases), Place::Unknown));
+        let link = types::InternalLinkTypeUpgradedGift { name: "SpaceCat-7".into() };
+        assert!(matches!(now(Kind::UpgradedGift(link)), Place::Gift(name) if name == "SpaceCat-7"));
         let link = types::InternalLinkTypeTheme { theme_name: "night".into() };
         assert!(matches!(now(Kind::Theme(link)), Place::Told(text) if !text.is_empty()));
         let link = types::InternalLinkTypeLanguagePack { language_pack_id: "en".into() };

@@ -9,6 +9,7 @@ use super::{
     sheet::{Bill, Page, Spend, What, big_button, centered},
 };
 use crate::{
+    gifts::words::worth,
     kit::{
         boxes::checkbox,
         emoji,
@@ -23,8 +24,8 @@ use gpui::{Context, Div, Window, div, prelude::*, px};
 use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
     enums::{
-        self, CanSendMessageToUserResult, GiftResalePrice, MessageContent as Content, MessageSendingState,
-        SuggestedPostPrice, SuggestedPostRefundReason,
+        self, CanSendMessageToUserResult, MessageContent as Content, MessageSendingState, SuggestedPostPrice,
+        SuggestedPostRefundReason,
     },
     functions, types,
 };
@@ -411,13 +412,6 @@ impl Rustgram {
                 Err(error) => this.star_wrong(serial, &error, window, cx),
             }
         });
-    }
-}
-
-fn worth(price: &GiftResalePrice) -> String {
-    match price {
-        GiftResalePrice::Star(price) => format!("{} {STAR}", price.star_count),
-        GiftResalePrice::Ton(price) => format!("{} {GEM}", Amount::nanos(price.toncoin_cent_count.saturating_mul(10_000_000)).text()),
     }
 }
 
