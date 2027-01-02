@@ -123,6 +123,13 @@ pub fn entries(menu: &Menu, scale: f32, cx: &mut Context<Rustgram>) -> Vec<State
     let message = &menu.message;
     let id = message.id;
     let mut items = Vec::new();
+    if menu.may_offer {
+        let item = menu_item("add-offer", "menu_tag_sell", t("lng_context_add_offer"), scale);
+        items.push(item.on_click(cx.listener(move |this, _, window, cx| {
+            this.menu = None;
+            this.suggest_add(id, window, cx);
+        })));
+    }
     if menu.may_link {
         let words = t("lng_context_copy_message_link");
         let item = menu_item("message-link", "menu_link", words, scale);

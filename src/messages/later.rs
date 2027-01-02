@@ -41,6 +41,8 @@ pub struct How {
     pub effect: i64,
     /// What the user has agreed to pay for one message
     pub stars: i64,
+    /// What is offered for it as for a post of the channel
+    pub offer: Option<crate::suggest::Terms>,
 }
 
 impl How {
@@ -55,6 +57,7 @@ impl How {
             scheduling_state: self.at.map(state),
             effect_id: self.effect,
             paid_message_star_count: self.stars,
+            suggested_post_info: self.offer.map(crate::suggest::Terms::write),
             ..Default::default()
         })
     }

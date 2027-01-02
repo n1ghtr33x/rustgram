@@ -323,6 +323,7 @@ impl Rustgram {
         self.add_demo_shared();
         self.premium_demo();
         self.ad_demo();
+        self.suggest_demo();
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:
@@ -644,6 +645,7 @@ impl Rustgram {
         let reply_to = reply_to.or_else(|| self.replied(id, None).and_then(away));
         let reply = reply_to.map(|message| self.quote_in_demo(&message));
         let thread = self.thread.as_ref().filter(|t| t.chat == id).map_or(0, |t| t.root);
+        let offer = self.suggest_demo_offer(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let message = Message {
             id: chat.messages.last().map_or(1, |m| m.id + 1),
@@ -658,6 +660,7 @@ impl Rustgram {
             card,
             thread,
             effect: self.how.effect,
+            offer,
             ..Message::default()
         };
         if let Some(at) = self.how.at {

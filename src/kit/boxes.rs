@@ -954,13 +954,15 @@ impl Rustgram {
                     (false, false) => t("own_they_will_stay_for"),
                 };
                 let note = say("own_delete", &[("what", &what), ("note", &note)]);
+                // DeleteMessagesBox::paidPostType asks it in a box of its own.
+                let loses = self.suggest_loses(*chat, messages);
                 let private = self.chat(*chat).is_some_and(|chat| chat.kind == ChatKind::Private);
                 let label = if private {
                     say("own_also_delete_for", &[("value", &name(*chat))])
                 } else {
                     t("lng_delete_for_everyone_check").into()
                 };
-                let body = text(note).when(*choice, |el| {
+                let body = text(note).children(loses.map(|(_, words)| div().pt(px(12.)).child(emoji::rich(words)))).when(*choice, |el| {
                     el.child(checkbox("revoke", label, *revoke, scale).on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Some(Dialog::Delete { revoke, .. }) = &mut this.dialog {
@@ -970,7 +972,10 @@ impl Rustgram {
                         },
                     )))
                 });
-                ("", body, t("lng_box_delete"), "attentionButtonFg")
+                match loses {
+                    Some((title, _)) => (title, body, t("lng_suggest_warn_delete_anyway"), "attentionButtonFg"),
+                    None => ("", body, t("lng_box_delete"), "attentionButtonFg"),
+                }
             }
             Dialog::Erase { chat, remove, revoke, choice } => {
                 let title = self.chat_name(*chat);

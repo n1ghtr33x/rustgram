@@ -178,12 +178,14 @@ impl Rustgram {
 
     pub fn send_letter(&mut self, chat: i64, mut letter: Letter, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
-        let (topic, options) = (self.topic(chat), self.how_for(chat).options());
+        let offer = self.suggest_take(chat, cx);
+        let how = crate::messages::later::How { offer, ..self.how_for(chat) };
+        let (topic, options) = (self.topic(chat), how.options());
         cx.spawn(async move |this, cx| {
             if let Err(error) = letter.send(chat, &topic, &options, client).await {
                 let _ = this.update(cx, |this, cx| {
                     this.letter_back(chat, thread_of(&topic), letter, cx);
-                    this.tell_not_sent(chat, &error, cx)
+                    this.suggest_back(chat, offer, &error, cx)
                 });
             }
         })

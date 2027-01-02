@@ -17,6 +17,7 @@ mod settings;
 mod stars;
 mod stickers;
 mod stories;
+mod suggest;
 mod telegram;
 mod ui;
 

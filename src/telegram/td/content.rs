@@ -746,6 +746,15 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
         } else if crate::telegram::events::is_quiet(&m.content) {
             message.service = Some(0);
         }
+        if let Some((text, target)) = crate::suggest::said(m, chats, people) {
+            (message.text, message.service) = (text, Some(target));
+            message.entities.clear();
+        }
+        message.sold = (m.is_paid_star_suggested_post || m.is_paid_ton_suggested_post).then_some(m.is_paid_ton_suggested_post);
+        if let Some(offer) = m.suggested_post_info.as_ref().map(crate::suggest::Offer::read) {
+            message.buttons.extend(offer.buttons());
+            message.offer = Some(offer);
+        }
         message.sums = !m.summary_language_code.is_empty();
         if m.is_channel_post && message.service.is_none() {
             message.views = m.interaction_info.as_ref().map_or(0, |info| info.view_count);

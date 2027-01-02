@@ -1458,3 +1458,5 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_crash_title" = "Rustgram closed because of an error";
 "own_crash_about" = "The last run broke off. This is what the log on this computer says about it. It is sent nowhere, and no words of your chats are in it.";
 "own_workdir_failed" = "Could not open the folder of \"-workdir\": {folder}\n\n{error}\n\nThe program has not started, and the usual folder was left alone. If the path ends with \\ before the quote, take that backslash away.";
+"own_suggest_one" = "An offer goes with one message only";
+"own_suggest_changed" = "The terms of the post have changed. Look at them again before accepting.";

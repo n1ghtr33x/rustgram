@@ -1,7 +1,7 @@
 //! Unfinished messages. Every chat keeps its own, and Telegram shows it on the
 //! other devices of the user.
 
-use crate::{telegram::model, ui::Rustgram, telegram::written::Written};
+use crate::{suggest::Terms, telegram::model, ui::Rustgram, telegram::written::Written};
 use gpui::Context;
 use std::{collections::HashMap, time::Duration};
 use tdlib_rs::{
@@ -17,6 +17,8 @@ pub struct Draft {
     pub text: Written,
     /// The message that is being answered, or zero
     pub reply: i64,
+    /// What is offered for it as for a post of a channel
+    pub offer: Option<Terms>,
     pub date: i64,
 }
 
@@ -34,11 +36,12 @@ pub struct Drafts {
 }
 
 impl Draft {
-    fn new(text: &Written, reply: i64) -> Option<Self> {
+    fn new(text: &Written, reply: i64, offer: Option<Terms>) -> Option<Self> {
         let empty = text.text.trim().is_empty();
-        (!empty || reply != 0).then(|| Self {
+        (!empty || reply != 0 || offer.is_some()).then(|| Self {
             text: if empty { Written::default() } else { text.trim_end() },
             reply,
+            offer,
             date: model::now(),
         })
     }
@@ -52,7 +55,8 @@ impl Draft {
             Some(InputMessageReplyTo::Message(reply)) => reply.message_id,
             _ => 0,
         };
-        let draft = Self { date: draft.date as i64, ..Self::new(&Written::read(&text.text), reply)? };
+        let offer = draft.suggested_post_info.as_ref().map(Terms::read);
+        let draft = Self { date: draft.date as i64, ..Self::new(&Written::read(&text.text), reply, offer)? };
         Some(draft)
     }
 
@@ -73,27 +77,30 @@ impl Draft {
                 clear_draft: false,
             }),
             effect_id: 0,
-            suggested_post_info: None,
+            suggested_post_info: self.offer.map(Terms::write),
         }
     }
 }
 
 /// Whether both say the same, whenever they were written.
 fn same(one: &Option<Draft>, other: &Option<Draft>) -> bool {
-    let what = |draft: &Option<Draft>| draft.as_ref().map(|d| (d.text.clone(), d.reply));
+    let what = |draft: &Option<Draft>| draft.as_ref().map(|d| (d.text.clone(), d.reply, d.offer));
     what(one) == what(other)
 }
 
 impl Rustgram {
     /// What is in the composer now.
     fn unfinished(&self, cx: &Context<Self>) -> Option<Draft> {
-        let text = match &self.editing {
-            Some(_) => self.draft.clone(),
-            None => self.composer.read(cx).written(),
+        // What a suggested message is changed to is not a draft.
+        let text = match (&self.editing, self.suggest.before()) {
+            (Some(_), None) => self.draft.clone(),
+            (_, Some(before)) => before.clone(),
+            (None, None) => self.composer.read(cx).written(),
         };
         let chosen = !self.bot_chose_answer() || !text.text.trim().is_empty();
         let answered = self.reply_to.as_ref().filter(|_| chosen);
-        Draft::new(&text, answered.map_or(self.drafts.reply, |message| message.id))
+        let offer = self.selected.and_then(|chat| self.suggest.terms(chat));
+        Draft::new(&text, answered.map_or(self.drafts.reply, |message| message.id), offer)
     }
 
     /// Remembers the draft of the open chat. Returns what Telegram should know.
@@ -178,7 +185,10 @@ impl Rustgram {
         let draft = self.selected.filter(|_| self.can_write()).and_then(|id| {
             self.draft_of(id, self.thread.as_ref().map_or(0, |thread| thread.root))
         });
-        let (text, reply) = draft.map_or((Written::default(), 0), |draft| (draft.text, draft.reply));
+        let (text, reply, offer) = draft.map_or_else(Default::default, |draft| (draft.text, draft.reply, draft.offer));
+        if let Some(id) = self.selected {
+            self.suggest.put(id, offer);
+        }
         if self.composer.read(cx).written() != text {
             self.drafts.restored = text.text.clone();
             self.composer.update(cx, |input, cx| input.put(&text, cx));
@@ -230,6 +240,7 @@ impl Rustgram {
             self.cancel_edit(cx);
             self.reply_to = None;
             self.drafts.reply = 0;
+            self.suggest.leave();
             self.composer.update(cx, |input, cx| input.set("", cx));
         }
     }
@@ -241,14 +252,14 @@ impl Rustgram {
         let open = self.selected == Some(id) && place == root;
         let now = if open { self.unfinished(cx) } else { self.draft_of(id, root) };
         if now.is_none() {
-            self.on_draft(id, root, Draft::new(text, answered), cx);
+            self.on_draft(id, root, Draft::new(text, answered, None), cx);
         }
     }
 
     /// The draft was changed, perhaps on another device.
     pub fn on_draft(&mut self, id: i64, root: i64, draft: Option<Draft>, cx: &mut Context<Self>) {
         let place = self.thread.as_ref().map_or(0, |thread| thread.root);
-        let open = self.selected == Some(id) && place == root && self.editing.is_none();
+        let open = self.selected == Some(id) && place == root && self.editing.is_none() && self.suggest.before().is_none();
         // Nothing that is being typed here is lost.
         let known = self.draft_of(id, root);
         let untouched = open && same(&known, &self.unfinished(cx)) && !same(&known, &draft);
@@ -266,7 +277,7 @@ mod tests {
     #[test]
     fn nothing_is_not_a_draft() {
         let new = |text: &str, reply| {
-            Draft::new(&text.to_string().into(), reply).map(|draft| draft.text.text)
+            Draft::new(&text.to_string().into(), reply, None).map(|draft| draft.text.text)
         };
         assert_eq!(new("", 0), None);
         assert_eq!(new(" \n", 0), None);
@@ -278,9 +289,10 @@ mod tests {
     fn telegram_gives_back_what_it_got() {
         let bold = crate::messages::rich::Entity { range: 0..10, kind: crate::messages::rich::Kind::Bold };
         let text = Written { text: "Скоро буду".into(), entities: vec![bold] };
-        let draft = Draft { text, reply: 7, date: 1000 };
+        let offer = Some(Terms { price: crate::suggest::Price::Stars(5), at: 2000 });
+        let draft = Draft { text, reply: 7, offer, date: 1000 };
         assert_eq!(Draft::read(&draft.clone().write()), Some(draft.clone()));
-        let plain = Draft { reply: 0, ..draft.clone() };
+        let plain = Draft { reply: 0, offer: None, ..draft.clone() };
         assert_eq!(Draft::read(&plain.clone().write()), Some(plain.clone()));
         // Only the time differs, so there is nothing to save.
         assert!(same(&Some(draft.clone()), &Some(Draft { date: 2000, ..draft.clone() })));

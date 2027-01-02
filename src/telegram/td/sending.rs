@@ -141,7 +141,23 @@ impl Rustgram {
         cx: &mut Context<Self>,
     ) {
         let (topic, replied) = (self.topic(chat), self.replied(chat, reply_to));
+        self.post_offered(chat, topic, contents, replied, marks, cx);
+    }
+
+    /// The same from the field, where an offer may wait for what is sent.
+    fn post_offered(
+        &mut self,
+        chat: i64,
+        topic: Option<tdlib_rs::enums::MessageTopic>,
+        contents: Vec<InputMessageContent>,
+        replied: Option<Replied>,
+        marks: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let offer = self.suggest_take(chat, cx);
+        let before = std::mem::replace(&mut self.how.offer, offer);
         self.post_to(chat, topic, contents, replied, marks, cx);
+        self.how.offer = before;
     }
 
     pub fn post_to(
@@ -181,7 +197,7 @@ impl Rustgram {
             // The set of the sticker goes to the top, if it is installed.
             options.get_or_insert_default().update_order_of_installed_sticker_sets = true;
         }
-        let reply_to = replied.as_ref().map(Replied::write);
+        let (reply_to, offer) = (replied.as_ref().map(Replied::write), self.how.offer);
         let root = requests::thread_of(&topic);
         let written = match &contents[..] {
             [InputMessageContent::InputMessageText(text)] if marks => Some(Written::read(&text.text)),
@@ -223,7 +239,7 @@ impl Rustgram {
                         this.give_back(chat, root, &text, answered.unwrap_or(0), cx);
                     }
                     this.answer_back(chat, root, replied, cx);
-                    this.tell_not_sent(chat, &error, cx)
+                    this.suggest_back(chat, offer, &error, cx)
                 });
             }
         })
@@ -416,6 +432,6 @@ impl Rustgram {
                 })
             }
         };
-        self.post_to(chat, topic, vec![content], replied, false, cx);
+        self.post_offered(chat, topic, vec![content], replied, false, cx);
     }
 }

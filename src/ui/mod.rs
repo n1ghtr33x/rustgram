@@ -214,6 +214,8 @@ pub struct Menu {
     /// Whether it can be shown on a site
     pub may_embed: bool,
     pub may_report: bool,
+    /// Whether a price can be offered for it as for a post
+    pub may_offer: bool,
     pub may_count: bool,
     /// Whether the message can be chosen, and with it all up to the nearest
     /// chosen one. `show_menu` finds it out.
@@ -319,6 +321,7 @@ pub struct Rustgram {
     pub stars: crate::stars::State,
     pub premium: crate::premium::State,
     pub ads: crate::ads::State,
+    pub suggest: crate::suggest::State,
     pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
@@ -630,6 +633,7 @@ impl Rustgram {
             stars: Default::default(),
             premium: Default::default(),
             ads: Default::default(),
+            suggest: Default::default(),
             talks: Default::default(),
             start_param: None,
             stories: Vec::new(),
@@ -852,10 +856,10 @@ impl Rustgram {
                         .get(&message.sender_id)
                         .and_then(|person| self.files.get(&person.photo))
                         .cloned(),
-                    message: match album.is_empty() {
+                    message: crate::suggest::compared(chat, match album.is_empty() {
                         true => self.translated_message(chat, message),
                         false => crate::media::album::speaker(&album),
-                    },
+                    }),
                     album,
                 });
                 if self.thread.is_none() {

@@ -363,6 +363,7 @@ impl Render for Rustgram {
             .children(send_menu)
             .children(self.render_filter_menu(scale, cx))
             .children(self.ad_menu(scale, cx))
+            .children(self.suggest_menu(scale, cx))
             .children(member_menu)
             .children(self.render_thing_menu(scale, cx))
             .children(self.render_frequent_menu(scale, cx))

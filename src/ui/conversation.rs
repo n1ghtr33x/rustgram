@@ -58,6 +58,10 @@ fn bare_row(
         Row::Message { message, .. } => message,
     };
     let shown = message_row(row, row_cx, more, window);
+    let shown = match message.offer.filter(|_| message.service.is_none()) {
+        Some(offer) => div().child(crate::suggest::plate(message, &offer, row_cx)).child(shown).into_any_element(),
+        None => shown,
+    };
     if let Some(start) = row_cx.leaving.get(&message.id) {
         let (shown, pace): (_, anim::Pace) = match more.dusty.get(&message.id) {
             Some(ms) => (div().w_full().opacity(0.).child(shown).into_any_element(), (*ms, anim::half_sine)),
@@ -332,7 +336,7 @@ impl Rustgram {
         };
         let single = is_single(window);
         let editing = self.editing.is_some();
-        let has_text = editing || written || self.passing_waits();
+        let has_text = editing || written || self.passing_waits() || self.suggest.before().is_some();
         let button = |name, w: f32| {
             div()
                 .relative()
@@ -684,6 +688,7 @@ impl Rustgram {
                 })
                 .or_else(|| self.passing_bar(scale, cx)),
         ))
+        .child(anim::fold(("suggest-in", self.glide.number), 49., c("historyReplyBg"), self.suggest_bar(scale, cx)))
         .child(anim::fold(
             ("link-bar", self.glide.number),
             crate::messages::link_bar::HEIGHT,
@@ -811,6 +816,7 @@ impl Rustgram {
                                 }))
                         }))
                         .children(self.bell_button(scale, cx))
+                        .children(self.suggest_button(scale, cx))
                         .children(self.later_button(scale, cx))
                         .when(has_commands && !has_text, |el| {
                             el.child(
