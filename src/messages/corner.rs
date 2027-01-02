@@ -563,7 +563,7 @@ impl Rustgram {
         let box_menu = self.passing.ways.or(self.passing.mark.map(|(_, at)| at));
         let others = [self.passing.menu, box_menu, self.pins.menu, self.link_bar.menu];
         let corner = self.bar.shown.corner.borrow();
-        self.attaching.open || corner.menu.is_some() || corner.tag.is_some() || others.iter().any(Option::is_some)
+        self.attaching.open || self.talks.menu.is_some() || corner.menu.is_some() || corner.tag.is_some() || others.iter().any(Option::is_some)
     }
 
     pub fn close_corner_menu(&mut self) -> bool {
@@ -573,6 +573,7 @@ impl Rustgram {
         drop(corner);
         (self.passing.menu, self.pins.menu, self.link_bar.menu) = (None, None, None);
         (self.passing.ways, self.passing.mark) = (None, None);
+        self.talks.menu = None;
         self.attach_close();
         had
     }

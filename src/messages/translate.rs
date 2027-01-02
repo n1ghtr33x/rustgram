@@ -51,7 +51,7 @@ pub fn target(layout: &Layout) -> &str {
 }
 
 /// ChooseTranslateTo: another language if the text is in that one already
-fn into(from: Option<&str>, to: &str, skip: &[String]) -> String {
+pub fn into(from: Option<&str>, to: &str, skip: &[String]) -> String {
     let differs = |code: &&str| Some(*code) != from && tongue::ALL.contains(code);
     let others = skip.iter().map(String::as_str).chain([home(), "en", "es"]);
     [to].into_iter().chain(others).find(differs).unwrap_or(to).into()
@@ -122,6 +122,10 @@ impl Rustgram {
         // What is written in a secret chat is not told to the server.
         let secret = |id: &i64| self.chat(*id).is_some_and(|chat| chat.secret.is_some());
         let Some(chat) = self.selected.filter(|id| !secret(id)) else { return };
+        // Neither is what disappears.
+        if self.message(chat, message).is_some_and(|message| message.vanishes) {
+            return;
+        }
         let from = tongue::of(&text);
         let to = into(from.as_deref(), target(&self.layout), &skipped(&self.layout));
         let view = cx.weak_entity();

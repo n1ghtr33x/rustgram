@@ -172,7 +172,7 @@ impl Rustgram {
             // Of the recent actions, where no bot answers
             Press::Callback(data) if message < 0 => self.follow(Link::Hidden(data), window, cx),
             Press::Callback(data) => self.call_back(chat, message, data, cx),
-            Press::Giveaway => self.ask_giveaway(chat, message, cx),
+            Press::Code(slug) => self.premium_code(slug, window, cx),
             Press::Secret(data) => {
                 self.ask_form(crate::settings::account::Step::Press { chat, message, data }, window, cx)
             }

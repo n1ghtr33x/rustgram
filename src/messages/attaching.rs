@@ -175,6 +175,9 @@ impl Rustgram {
     /// words of Telegram Desktop.
     pub fn tell_not_sent(&mut self, chat: i64, error: &types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
+        if self.premium_limit_met(&error.message, cx) {
+            return;
+        }
         let Some((client, &(_, _, what, right))) = self.client().zip(refusal(&error.message)) else {
             return self.notify_user(say("own_could_not_send", &[("message", &error.message)]), cx);
         };
