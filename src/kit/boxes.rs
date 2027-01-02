@@ -881,6 +881,7 @@ impl Rustgram {
             Dialog::Except(except) => self.save_except(except, window, cx),
             Dialog::Form(_) | Dialog::Country(_) | Dialog::Pay(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
+            Dialog::CancelEdit if self.editing.is_none() => self.suggest_cancel(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
         }

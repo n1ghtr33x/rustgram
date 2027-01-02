@@ -23,6 +23,19 @@ fn heading(message: &Message, offer: &Offer) -> String {
     tf(key, &[("from", &message.sender)])
 }
 
+/// What is told of a decision, in the card of a service message:
+/// GenerateSuggestDecisionMedia
+pub fn decision(words: &str) -> Div {
+    let refused = words.starts_with('\u{274c}');
+    let lines = words.split("\n\n").enumerate().map(|(i, line)| match (refused, i) {
+        (false, 0) => div().text_center().child(emoji::rich(line)),
+        // What the other side has written is shown as it is.
+        (true, 1..) => div().text_color(c("msgServiceFg").opacity(FADED)).child(emoji::text(line)),
+        _ => div().child(emoji::rich(line)),
+    });
+    div().w(px(240.)).flex().flex_col().gap(px(8.)).font_weight(FontWeight::NORMAL).text_left().children(lines)
+}
+
 pub fn plate(message: &Message, offer: &Offer, context: &RowContext) -> Div {
     let news = offer.news.unwrap_or_default();
     let price = match offer.terms.price {

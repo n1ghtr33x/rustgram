@@ -109,6 +109,7 @@ impl Rustgram {
         self.add_demo_badges();
         self.linked.insert(101, model::DEMO_COMMENTS);
         self.add_demo_letters();
+        self.suggest_demo();
         self.make_up_effects();
         crate::people::tints::make_up(3);
         // `--free` is somebody without Premium.
@@ -324,7 +325,6 @@ impl Rustgram {
         self.add_demo_shared();
         self.premium_demo();
         self.ad_demo();
-        self.suggest_demo();
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:

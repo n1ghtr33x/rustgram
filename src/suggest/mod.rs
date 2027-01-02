@@ -11,13 +11,14 @@ mod said;
 mod sheet;
 mod view;
 
-pub use said::said;
+pub use said::{is_decision, said};
 pub use sheet::Sheet;
 use sheet::Goal;
-pub use view::plate;
+pub use view::{decision, plate};
 
 use crate::{
     kit::{
+        boxes::Dialog,
         icons::icon,
         lang::{t, tf, tn, tn_as},
         theme::c,
@@ -388,8 +389,22 @@ impl Rustgram {
         }
     }
 
+    /// Esc takes the offer off the field, and asks first if the words of a
+    /// suggested post were already changed.
+    pub fn suggest_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.suggest.draft.is_some_and(|(chat, _)| self.selected == Some(chat)) {
+            return false;
+        }
+        let written = self.composer.read(cx).text();
+        match self.suggest.change.as_ref().is_some_and(|change| change.message.text != written) {
+            true => self.ask(Dialog::CancelEdit, window, cx),
+            false => self.suggest_cancel(cx),
+        }
+        true
+    }
+
     /// The cross of the bar
-    fn suggest_cancel(&mut self, cx: &mut Context<Self>) {
+    pub fn suggest_cancel(&mut self, cx: &mut Context<Self>) {
         if let Some(change) = self.suggest.change.take() {
             self.composer.update(cx, |input, cx| input.put(&change.before, cx));
         }

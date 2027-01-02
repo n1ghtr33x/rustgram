@@ -36,7 +36,11 @@ impl Rustgram {
             offer,
             ..Message::default()
         };
-        let told = |id: i64, about: i64, text: String| Message { service: Some(about), ..message(id, false, &text, None) };
+        let told = |id: i64, about: i64, text: String| Message {
+            service: Some(about),
+            decided: Some(text.clone()),
+            ..message(id, false, &text.replace("**", ""), None)
+        };
         let first = Terms { price: Price::Stars(50), at: now + 86400 };
         let asks = Terms { price: Price::Stars(120), at: 0 };
         let mut all = vec![
@@ -53,8 +57,13 @@ impl Rustgram {
         self.chats.push(chat);
         self.letters.note_group(CHAT, true, false);
         // The last post of the own channel was paid for, and deleting it warns.
-        if let Some(post) = self.chat_mut(104).and_then(|chat| chat.messages.last_mut()) {
-            post.sold = Some(false);
+        if let Some(chat) = self.chat_mut(104)
+            && let Some(last) = chat.messages.last().cloned()
+        {
+            let text = "Мастер-класс по каллиграфии в субботу, приходите!".into();
+            let post = Message { id: last.id + 1, text, date: now - 10800, sold: Some(false), ..last };
+            chat.messages.push(post.clone());
+            chat.last = Some(post);
         }
         // The same from the other side: somebody suggests a post to the user's channel.
         let offer = suggested(Terms { price: Price::Stars(100), at: 0 }, true);
@@ -135,7 +144,7 @@ impl Rustgram {
         let thread = self.message(chat, about).map_or(0, |message| message.thread);
         let Some(found) = self.chat_mut(chat) else { return };
         let id = found.messages.last().map_or(1, |message| message.id + 1);
-        let made = Message { id, text, service: Some(about), thread, date: model::now(), ..Message::default() };
+        let made = Message { id, text: text.replace("**", ""), decided: Some(text), service: Some(about), thread, date: model::now(), ..Message::default() };
         found.messages.push(made.clone());
         found.last = Some(made);
         self.rebuild();

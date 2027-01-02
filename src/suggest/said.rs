@@ -13,7 +13,14 @@ use tdlib_rs::{
     types,
 };
 
-/// The words of such a message and the one that it is about, or zero
+/// Whether such a message is drawn as a card and not as a line
+pub fn is_decision(content: &MessageContent) -> bool {
+    use MessageContent::*;
+    matches!(content, MessageSuggestedPostApproved(_) | MessageSuggestedPostApprovalFailed(_) | MessageSuggestedPostDeclined(_))
+}
+
+/// The words of such a message, some of them `**bold**`, and the one that it
+/// is about, or zero
 pub fn said(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>) -> Option<(String, i64)> {
     let name = |id: i64| {
         let chat = chats.iter().find(|chat| chat.id == id).map(|chat| chat.title.as_str());
@@ -58,17 +65,18 @@ pub fn said(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>) -
 
 /// `payer` is whoever has suggested the post, if that is not the user.
 pub fn approved(channel: &str, payer: Option<&str>, price: Price, at: i64) -> String {
-    let (ton, channel) = (matches!(price, Price::Ton(_)), ("channel", channel));
-    let when = time_words(at);
+    let (ton, channel) = (matches!(price, Price::Ton(_)), format!("**{channel}**"));
+    let (channel, when) = (("channel", channel.as_str()), format!("**{}**", time_words(at)));
     let mut lines = vec![
-        format!("\u{1f91d} {}", t("lng_suggest_action_agreement")),
+        format!("\u{1f91d} **{}**", t("lng_suggest_action_agreement")),
         format!("\u{1f4c6} {}", tf("lng_suggest_action_agree_date", &[channel, ("date", &when)])),
     ];
     if price != Price::Free {
         let paid = match payer {
             None => price.say("lng_suggest_action_your_charged_stars", "lng_suggest_action_your_charged_ton", &[]),
             Some(name) => {
-                price.say("lng_suggest_action_his_charged_stars", "lng_suggest_action_his_charged_ton", &[("from", name)])
+                let name = format!("**{name}**");
+                price.say("lng_suggest_action_his_charged_stars", "lng_suggest_action_his_charged_ton", &[("from", &name)])
             }
         };
         let (gets, loses) = match ton {
@@ -79,7 +87,7 @@ pub fn approved(channel: &str, payer: Option<&str>, price: Price, at: i64) -> St
         lines.push(format!("\u{231b} {}", tf(gets, &[channel])));
         lines.push(format!("\u{1f504} {}", tf(loses, &[channel])));
     }
-    lines.join("\n\n").replace("**", "")
+    lines.join("\n\n")
 }
 
 fn failed(own: bool, price: Price) -> String {
@@ -89,10 +97,11 @@ fn failed(own: bool, price: Price) -> String {
         (false, Price::Ton(_)) => "lng_suggest_action_his_not_enough_ton",
         (false, _) => "lng_suggest_action_his_not_enough_stars",
     };
-    format!("\u{26a0}\u{fe0f} {}", t(key)).replace("**", "")
+    format!("\u{26a0}\u{fe0f} {}", t(key))
 }
 
 pub fn declined(from: &str, comment: &str) -> String {
+    let from = &format!("**{from}**");
     match comment {
         "" => format!("\u{274c} {}", tf("lng_suggest_action_declined", &[("from", from)])),
         _ => format!("\u{274c} {}\n\n«{comment}»", tf("lng_suggest_action_declined_reason", &[("from", from)])),
@@ -108,7 +117,7 @@ mod tests {
         let lines = |payer, price| approved("Радио 5", payer, price, 0).split("\n\n").map(str::to_string).collect::<Vec<_>>();
         assert_eq!(lines(None, Price::Free).len(), 2);
         let own = lines(None, Price::Stars(50));
-        assert!(own.len() == 5 && own[2].contains("50") && !own.iter().any(|line| line.contains("**")));
+        assert!(own.len() == 5 && own[2].contains("50") && own.iter().all(|line| line.matches("**").count() % 2 == 0));
         let ton = &lines(Some("Лена"), Price::Ton(150))[2];
         assert!(ton.contains("Лена") && ton.contains("1,5"), "{ton}");
         assert_ne!(failed(true, Price::Stars(1)), failed(false, Price::Stars(1)));

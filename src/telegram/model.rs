@@ -368,6 +368,8 @@ pub struct Message {
     pub buttons: Vec<Vec<Button>>,
     /// What is offered for it to be published by the channel
     pub offer: Option<crate::suggest::Offer>,
+    /// What is told of the decision about such a post, with `**bold**` words
+    pub decided: Option<String>,
     /// A post that somebody has paid the channel for, with Toncoins if so
     pub sold: Option<bool>,
     pub reactions: Vec<Reaction>,

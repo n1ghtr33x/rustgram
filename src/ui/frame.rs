@@ -474,6 +474,7 @@ impl Rustgram {
             || std::mem::take(&mut self.drawer)
             || std::mem::take(&mut self.panel.open)
             || self.reply_to.take().is_some()
+            || self.suggest_escape(window, cx)
             || self.profile_back()
         {
             cx.notify();
