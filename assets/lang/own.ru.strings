@@ -1476,3 +1476,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_business_file_unread" = "Некоторые файлы не удалось прочитать.";
 "own_business_random_sticker" = "Показывать случайный стикер";
 "own_gift_no_price" = "Не удалось узнать, сколько стоит улучшение.";
+"own_business_changed" = "Тем временем это изменили на другом устройстве. То, чего вы здесь не трогали, стало как там. Проверьте страницу и сохраните ещё раз.";
+"own_business_not_saved" = "{page}: не сохранено. {reason}";
+"own_business_unsaved_more" = "Страница уже сохраняется, но то, что вы изменили на ней после этого, не сохранено. Выйти без последних изменений?";

@@ -2,7 +2,7 @@
 //! chats that it sees: settings_chatbots.cpp, data_chatbots.cpp and
 //! BusinessBotStatus of history_view_contact_status.cpp
 
-use super::{Area, Ask, Draft, Form, explained, recipients::Who};
+use super::{Area, Ask, Draft, Form, explained, pick, recipients::Who};
 use crate::{
     kit::{
         emoji,
@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use tdlib_rs::{
-    enums::{BusinessConnectedBot, User, UserType},
+    enums::{BusinessConnectedBot, Chat, ChatType, User, UserType},
     functions,
     types::{self, BusinessBotRights as Rights},
 };
@@ -88,7 +88,7 @@ fn warning(rights: &Rights, right: &Right) -> Option<&'static str> {
 }
 
 /// What came of looking for the name in the field
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Found {
     #[default]
     Nothing,
@@ -97,6 +97,8 @@ pub enum Found {
     Missing,
     /// It is a bot, but not for this.
     Refuses,
+    /// Nobody knows whether there is one, and why
+    Failed(String),
 }
 
 /// ChatbotsSettings
@@ -123,6 +125,21 @@ impl Bot {
     pub fn wire(&self) -> Option<types::BusinessConnectedBot> {
         let recipients = self.who.wire(true);
         self.user.map(|bot_user_id| types::BusinessConnectedBot { bot_user_id, recipients, rights: self.rights.clone() })
+    }
+
+    /// What is chosen here on top of what was changed on another device since `first`
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        // Rights are for one bot, and not for the one that came instead of it.
+        if first.user != other.user {
+            let whole = if self.user == first.user { other } else { self };
+            return Self { typed: self.typed.clone(), found: self.found.clone(), ..whole.clone() };
+        }
+        let mut rights = self.rights.clone();
+        for (_, _, flag) in RIGHTS.iter().flat_map(|group| group.1) {
+            let now = pick(flag(&mut rights), flag(&mut first.rights.clone()), flag(&mut other.rights.clone()));
+            *flag(&mut rights) = now;
+        }
+        Self { who: self.who.joined(&first.who, &other.who), rights, ..self.clone() }
     }
 
     pub fn wrong(&self) -> Option<&'static str> {
@@ -157,30 +174,48 @@ pub struct Bars {
     pub menu: Option<(i64, Point<Pixels>)>,
 }
 
+/// The bot that is connected now; Telegram has an error for none.
+pub async fn connected(client: i32) -> Result<Bot, types::Error> {
+    match functions::get_business_connected_bot(client).await {
+        Ok(BusinessConnectedBot::BusinessConnectedBot(bot)) => Ok(Bot::read(bot)),
+        Err(error) if error.code == 404 => Ok(Bot::nobody()),
+        Err(error) => Err(error),
+    }
+}
+
 async fn look(name: String, client: i32) -> Found {
-    let Some(user) = crate::bots::webapp::named_user(name, client).await else { return Found::Missing };
+    let user = match functions::search_public_chat(name, client).await {
+        Ok(Chat::Chat(types::Chat { r#type: ChatType::Private(person), .. })) => person.user_id,
+        Ok(_) => return Found::Missing,
+        Err(error) => return not_found(&error),
+    };
     match functions::get_user(user, client).await {
         Ok(User::User(types::User { r#type: UserType::Bot(bot), .. })) => match bot.can_connect_to_business {
             true => Found::Bot(user),
             false => Found::Refuses,
         },
-        _ => Found::Missing,
+        Ok(_) => Found::Missing,
+        Err(error) => not_found(&error),
+    }
+}
+
+/// An error says that there is nobody only if it is about the name: the line
+/// may be broken, and Telegram may ask to wait.
+fn not_found(error: &types::Error) -> Found {
+    match error.message.as_str() {
+        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" | "Username is invalid" | "Chat not found" | "Not Found" => Found::Missing,
+        _ => Found::Failed(explained(error)),
     }
 }
 
 impl Rustgram {
-    /// The bot that is connected now; Telegram has an error for none.
     pub fn business_want_bot(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client() else { return };
         cx.spawn(async move |this, cx| {
-            let found = functions::get_business_connected_bot(client).await;
-            let _ = this.update(cx, |this, cx| {
-                let bot = match found {
-                    Ok(BusinessConnectedBot::BusinessConnectedBot(bot)) => Bot::read(bot),
-                    Err(error) if error.code == 404 => Bot::nobody(),
-                    Err(error) => return this.business_failed(explained(&error), cx),
-                };
-                this.business_knows(Area::Bots, Form::Bot(bot), cx)
+            let found = connected(client).await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(bot) => this.business_knows(Area::Bots, Form::Bot(bot), cx),
+                Err(error) => this.business_failed(explained(&error), cx),
             });
         })
         .detach();
@@ -309,12 +344,26 @@ impl Rustgram {
         let Some(input) = draft.fields.first() else { return Vec::new() };
         let wrong = matches!(bot.found, Found::Missing | Found::Refuses);
         let mut rows = vec![div().px(px(20.)).pb(px(8.)).child(field(input).wrong(wrong)).into_any_element()];
-        let words = |words| div().px(px(22.)).pb(px(10.)).text_color(c("windowSubTextFg")).child(t(words)).into_any_element();
-        match bot.found {
+        let words = |words: &str| {
+            let words = words.to_string();
+            div().px(px(22.)).pb(px(10.)).text_color(c("windowSubTextFg")).child(words).into_any_element()
+        };
+        match bot.found.clone() {
             Found::Nothing => {}
-            Found::Looking => rows.push(words("own_searching")),
-            Found::Missing => rows.push(words("lng_chatbots_not_found")),
-            Found::Refuses => rows.push(words("lng_chatbots_not_supported")),
+            Found::Looking => rows.push(words(t("own_searching"))),
+            Found::Missing => rows.push(words(t("lng_chatbots_not_found"))),
+            Found::Refuses => rows.push(words(t("lng_chatbots_not_supported"))),
+            Found::Failed(why) => {
+                let typed = bot.typed.clone();
+                rows.push(words(&why));
+                rows.push(
+                    plain_row("business-bot-again")
+                        .text_color(c("windowActiveTextFg"))
+                        .child(t("lng_bot_download_retry"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.business_bot_typed(typed.clone(), cx)))
+                        .into_any_element(),
+                );
+            }
             Found::Bot(user) => {
                 let add = div()
                     .id("business-bot-add")
@@ -417,7 +466,7 @@ impl Rustgram {
     }
 
     pub fn business_bar_menu(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (chat, at) = self.business.bars.menu?;
+        let (chat, at) = self.business.bars.menu.filter(|(chat, _)| self.selected == Some(*chat))?;
         let bar = self.business.bars.known.get(&chat)?;
         let url = bar.manage_url.clone();
         let revokes = !bar.is_bot_paused && !bar.can_bot_reply;
@@ -451,6 +500,10 @@ impl Rustgram {
 
     /// Stops the bot in this chat or lets it go on, or takes the chat away from it.
     fn business_bar_do(&mut self, chat: i64, pause: Option<bool>, cx: &mut Context<Self>) {
+        // Another chat may have been opened under the press.
+        if self.selected != Some(chat) {
+            return;
+        }
         let Some(client) = self.client() else {
             match (pause, self.business.bars.known.get_mut(&chat)) {
                 (Some(pause), Some(bar)) => bar.is_bot_paused = pause,
@@ -525,6 +578,15 @@ mod tests {
         assert!(all == whole);
         // A new bot has none of them.
         assert!(Bot::nobody().rights == Rights::default());
+    }
+
+    #[test]
+    fn a_broken_line_does_not_say_that_there_is_nobody() {
+        let error = |code, message: &str| types::Error { code, message: message.into() };
+        assert_eq!(not_found(&error(400, "USERNAME_NOT_OCCUPIED")), Found::Missing);
+        for (code, message) in [(429, "Too Many Requests: retry after 5"), (500, "Request aborted"), (400, "FLOOD_WAIT_5")] {
+            assert!(matches!(not_found(&error(code, message)), Found::Failed(_)), "{message}");
+        }
     }
 
     #[test]

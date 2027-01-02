@@ -51,7 +51,7 @@ impl Rustgram {
             }
         }
         let who = Who { all_but: true, excluded: Chats { kinds: [false, false, true, false], users: vec![13] }, ..Who::default() };
-        let hello = Auto { on: true, who, ..Auto::greeting(None) };
+        let hello = Auto { on: true, who, shortcut: 1, ..Auto::greeting(None) };
         let away = Auto { when: When::Outside, ..Auto::away(None) };
         let info = types::BusinessInfo {
             location: Some(types::BusinessLocation { location: None, address: "Примерная улица, 12".into() }),
@@ -59,8 +59,8 @@ impl Rustgram {
             local_opening_hours: None,
             next_open_in: 0,
             next_close_in: 0,
-            greeting_message_settings: hello.greeting_wire(1),
-            away_message_settings: away.away_wire(0),
+            greeting_message_settings: hello.greeting_wire(),
+            away_message_settings: away.away_wire(),
             start_page: Some(types::BusinessStartPage {
                 title: "Мастерская".into(),
                 message: "Напишите, что нужно починить, и мы ответим.".into(),

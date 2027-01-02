@@ -114,6 +114,34 @@ impl Form {
             _ => false,
         }
     }
+
+    /// The page after Telegram has got something else than it had when the page
+    /// was opened: what the user has not touched here becomes as it is there.
+    fn joined(&self, first: &Self, other: &Self) -> Self {
+        match (self, first, other) {
+            (Self::Auto(now), Self::Auto(first), Self::Auto(other)) => Self::Auto(now.joined(first, other)),
+            (Self::Bot(now), Self::Bot(first), Self::Bot(other)) => Self::Bot(now.joined(first, other)),
+            (Self::Hours(now), Self::Hours(first), Self::Hours(other)) => Self::Hours(now.joined(first, other)),
+            (Self::Intro(now), Self::Intro(first), Self::Intro(other)) => Self::Intro(now.joined(first, other)),
+            (Self::Place(now), Self::Place(first), Self::Place(other)) => Self::Place(now.joined(first, other)),
+            _ => self.clone(),
+        }
+    }
+
+    /// What stands in the fields of the page
+    fn texts(&self) -> Vec<&str> {
+        match self {
+            Self::Auto(_) | Self::Hours(_) => Vec::new(),
+            Self::Bot(bot) => vec![&bot.typed],
+            Self::Intro(intro) => vec![&intro.title, &intro.message],
+            Self::Place(place) => vec![&place.address, &place.typed],
+        }
+    }
+}
+
+/// One thing of a page: what the user has made of it, or else what Telegram has now
+fn pick<T: Clone + PartialEq>(now: &T, first: &T, other: &T) -> T {
+    if now == first { other.clone() } else { now.clone() }
 }
 
 /// A page that is being changed
@@ -125,14 +153,29 @@ pub struct Draft {
     now: Form,
     /// The fields of the page, whose texts are in `now` too
     fields: Vec<Entity<TextInput>>,
-    /// It is on its way to Telegram.
-    busy: bool,
+    /// What is on its way to Telegram, and the number of the request: an
+    /// answer is for the draft that has asked, and for no later one.
+    sent: Option<(u64, Form)>,
     error: Option<String>,
 }
 
 impl Draft {
     fn is_changed(&self) -> bool {
         !self.first.same(&self.now)
+    }
+
+    /// Whether something would be lost with the page. What is on its way goes on without it.
+    fn is_unsent(&self) -> bool {
+        !self.sent.as_ref().map_or(&self.first, |(_, sent)| sent).same(&self.now)
+    }
+
+    /// Telegram has something else by now. Says whether the user has to know:
+    /// not if it is only what stands on the page anyway.
+    fn follow(&mut self, form: Form) -> bool {
+        let told = !self.now.same(&form);
+        self.now = self.now.joined(&self.first, &form);
+        self.first = form;
+        told
     }
 
     /// Whether it is still wanted on that page: the messages that a page
@@ -147,12 +190,25 @@ pub struct State {
     /// What Telegram has, by the page it is for. Nothing before it has told.
     known: HashMap<Area, Form>,
     draft: Option<Draft>,
+    /// The number of the last request to save a page
+    request: u64,
     /// Why the open page cannot be shown
     trouble: Option<String>,
     zones: Vec<types::TimeZone>,
     pub replies: replies::Replies,
     links: links::Links,
     pub bars: bots::Bars,
+}
+
+impl State {
+    /// The draft that this request was made for, which has its answer now.
+    /// Another page may be open by then, or the same one may have been left
+    /// and opened again.
+    fn answered(&mut self, number: u64) -> Option<&mut Draft> {
+        let draft = self.draft.as_mut()?;
+        draft.sent.take_if(|sent| sent.0 == number)?;
+        Some(draft)
+    }
 }
 
 /// What a menu over the pages is about
@@ -216,6 +272,7 @@ fn explained(error: &types::Error) -> String {
     match error.message.as_str() {
         "BUSINESS_RECIPIENTS_EMPTY" => t("lng_greeting_recipients_empty").into(),
         "PREMIUM_ACCOUNT_REQUIRED" => t("own_business_premium").into(),
+        "BOT_BUSINESS_MISSING" => t("lng_chatbots_not_supported").into(),
         message => say("own_it_did_not_work", &[("message", &message)]),
     }
 }
@@ -314,22 +371,38 @@ impl Rustgram {
     }
 
     /// Fills the open page in with what Telegram has. What the user has
-    /// changed on it stays.
+    /// changed on it stays, and the rest becomes as it was made elsewhere:
+    /// a page is sent as a whole, and must not bring back what was taken away
+    /// on another device.
     fn business_begin(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.business_area() else { return };
         let area = self.business.draft.as_ref().map_or(open, |draft| draft.area);
         let Some(form) = self.business.known.get(&area).cloned() else { return };
         match &mut self.business.draft {
-            Some(draft) if draft.busy => return,
+            Some(draft) if draft.sent.is_some() => return,
             // Nothing new: what is typed and not chosen yet stays too.
             Some(draft) if draft.first.same(&form) => {}
-            Some(draft) if draft.is_changed() => draft.first = form,
+            Some(draft) if draft.is_changed() => {
+                let told = draft.follow(form).then(|| t("own_business_changed"));
+                let asks = draft.is_changed();
+                draft.error = told.filter(|_| asks).map(Into::into);
+                let texts: Vec<_> = draft.now.texts().into_iter().map(str::to_string).collect();
+                for (field, text) in draft.fields.clone().into_iter().zip(texts) {
+                    if field.read(cx).text() != text {
+                        field.update(cx, |field, cx| field.set(&text, cx));
+                    }
+                }
+                if let Some(words) = told.filter(|_| !asks) {
+                    self.notify_user(words.into(), cx);
+                }
+            }
             _ => {
                 let fields = self.business_fields(&form, cx);
                 let (first, now) = (form.clone(), form);
-                self.business.draft = Some(Draft { area, first, now, fields, busy: false, error: None });
+                self.business.draft = Some(Draft { area, first, now, fields, sent: None, error: None });
             }
         }
+        self.business_auto_follow();
         if area == Area::Hours {
             self.business_zones(cx);
         }
@@ -401,8 +474,12 @@ impl Rustgram {
     /// The user changes something on the page.
     fn business_edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Form)) {
         if let Some(draft) = &mut self.business.draft {
+            let old = draft.now.clone();
             change(&mut draft.now);
-            draft.error = None;
+            // A field tells of every text, of one that was put into it too.
+            if !old.same(&draft.now) {
+                draft.error = None;
+            }
             cx.notify();
         }
     }
@@ -410,7 +487,7 @@ impl Rustgram {
     /// Why the page cannot be saved as it stands
     fn business_wrong(&self, form: &Form) -> Option<String> {
         match form {
-            Form::Auto(auto) => auto.wrong(self.business_reply_count(auto.kind().name())).map(Into::into),
+            Form::Auto(auto) => auto.wrong(self.business_reply_count(auto.kind())).map(Into::into),
             Form::Bot(bot) => bot.wrong().map(Into::into),
             Form::Hours(_) => None,
             Form::Intro(intro) => intro.wrong(self.business_intro_most()),
@@ -420,33 +497,50 @@ impl Rustgram {
 
     /// The button «Save» was pressed.
     fn business_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = self.business.draft.clone().filter(|draft| !draft.busy && draft.is_changed()) else { return };
+        let Some(draft) = self.business.draft.clone().filter(|draft| draft.sent.is_none() && draft.is_changed()) else { return };
         let wrong = self.business_wrong(&draft.now);
-        let (area, sent) = (draft.area, draft.now);
+        let (area, first, sent) = (draft.area, draft.first, draft.now);
         // Who is let go when nobody is connected any more
-        let old = match draft.first {
+        let old = match &first {
             Form::Bot(bot) => bot.user.unwrap_or(0),
             _ => 0,
         };
+        self.business.request += 1;
+        let number = self.business.request;
         let Some(draft) = &mut self.business.draft else { return };
         draft.error = wrong;
         if draft.error.is_some() {
             return cx.notify();
         }
-        draft.busy = true;
+        draft.sent = Some((number, sent.clone()));
         cx.notify();
-        let Some(client) = self.client() else { return self.business_saved(area, sent, Ok(()), window, cx) };
-        let shortcut = match &sent {
-            Form::Auto(auto) => self.business.replies.number(auto.kind().name()),
-            _ => 0,
-        };
+        let Some(client) = self.client() else { return self.business_saved((number, area), sent, Ok(()), window, cx) };
         cx.spawn_in(window, async move |this, cx| {
+            // No update tells that the bot has got or lost a right on another
+            // device, so Telegram is asked before all of them are sent.
+            if matches!(sent, Form::Bot(_)) {
+                let found = bots::connected(client).await;
+                let goes = this.update_in(cx, |this, window, cx| match found {
+                    Ok(bot) if first.same(&Form::Bot(bot.clone())) => true,
+                    Ok(bot) => {
+                        this.business_overtaken(number, bot, cx);
+                        false
+                    }
+                    Err(error) => {
+                        this.business_saved((number, area), sent.clone(), Err(error), window, cx);
+                        false
+                    }
+                });
+                if !goes.unwrap_or(false) {
+                    return;
+                }
+            }
             let result = match &sent {
                 Form::Auto(auto) if auto.away => {
-                    functions::set_business_away_message_settings(auto.away_wire(shortcut), client).await
+                    functions::set_business_away_message_settings(auto.away_wire(), client).await
                 }
                 Form::Auto(auto) => {
-                    functions::set_business_greeting_message_settings(auto.greeting_wire(shortcut), client).await
+                    functions::set_business_greeting_message_settings(auto.greeting_wire(), client).await
                 }
                 Form::Bot(bot) => match bot.wire() {
                     Some(bot) => functions::set_business_connected_bot(bot, client).await,
@@ -456,22 +550,37 @@ impl Rustgram {
                 Form::Intro(intro) => functions::set_business_start_page(intro.wire(), client).await,
                 Form::Place(place) => functions::set_business_location(place.wire(), client).await,
             };
-            let _ = this.update_in(cx, |this, window, cx| this.business_saved(area, sent, result, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.business_saved((number, area), sent, result, window, cx));
         })
         .detach();
+    }
+
+    /// The bot is not the same as when the page was opened. Nothing is sent
+    /// then: the page shows what there is now, and waits for the button again.
+    fn business_overtaken(&mut self, number: u64, bot: Bot, cx: &mut Context<Self>) {
+        if self.business.answered(number).is_none() {
+            self.business_unsaved(Area::Bots, t("own_business_changed"), cx);
+        }
+        self.business_knows(Area::Bots, Form::Bot(bot), cx);
+    }
+
+    /// The same words where the page is not seen any more
+    fn business_unsaved(&mut self, area: Area, reason: &str, cx: &mut Context<Self>) {
+        self.notify_user(tf("own_business_not_saved", &[("page", area.title()), ("reason", reason)]), cx);
     }
 
     /// Telegram has answered. Only what it has agreed to is taken for saved;
     /// otherwise the page stays with everything that was chosen.
     fn business_saved(
         &mut self,
-        area: Area,
+        (number, area): (u64, Area),
         sent: Form,
         result: Result<(), types::Error>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let open = self.business_area() == Some(area);
+        let front = self.is_in_front();
         if result.is_ok() {
             let old = self.business.known.insert(area, sent.clone());
             let words = match (&sent, old) {
@@ -482,21 +591,23 @@ impl Rustgram {
             };
             self.notify_user(words, cx);
         }
-        let draft = self.business.draft.as_mut().filter(|draft| draft.area == area);
+        let draft = self.business.answered(number);
         match result {
             Ok(()) => {
-                let Some(draft) = draft else { return };
-                (draft.busy, draft.first) = (false, sent);
+                // Another draft of the same page began with what there was before.
+                let Some(draft) = draft else { return self.business_begin(cx) };
+                draft.first = sent;
                 // Something else may have been changed meanwhile.
-                if open && !draft.is_changed() {
+                let done = !draft.is_changed();
+                if open && done && front && self.dialog.is_none() {
                     self.settings_back(window, cx);
                 }
             }
             Err(error) => {
                 let words = explained(&error);
-                match draft {
-                    Some(draft) => (draft.busy, draft.error) = (false, Some(words)),
-                    None => self.notify_user(words, cx),
+                let own = draft.map(|draft| draft.error = Some(words.clone())).is_some();
+                if !own || !open {
+                    self.business_unsaved(area, &words, cx);
                 }
                 // Nobody knows what has come through before the line broke.
                 self.business_read(cx);
@@ -514,8 +625,8 @@ impl Rustgram {
         let Some(draft) = self.business.draft.as_ref().filter(|_| self.settings.is_some()) else { return false };
         let ask = match &draft.now {
             _ if matches!(to, Some(Page::Business(area)) if draft.covers(area)) => return false,
-            _ if draft.is_changed() => Ask::Leave(to),
-            Form::Bot(bot) if bot.is_left_out() => Ask::LeaveBot(to),
+            _ if draft.is_unsent() => Ask::Leave(to),
+            Form::Bot(bot) if draft.sent.is_none() && bot.is_left_out() => Ask::LeaveBot(to),
             _ => return false,
         };
         self.ask(Dialog::Business(Box::new(ask)), window, cx);
@@ -661,6 +772,8 @@ impl Rustgram {
             // settingsPremiumButtonPadding
             rows.push(div().p(px(11.)).child(button).into_any_element());
         }
+        // BuildSponsoredSection: the switch of ads stands here, for Premium
+        // only. It comes with the ads, as `rows.extend(self.ad_switch(cx))`.
         rows
     }
 
@@ -671,7 +784,8 @@ impl Rustgram {
             return self.business_reply_foot(cx);
         }
         let draft = self.business.draft.as_ref().filter(|draft| draft.area == area)?;
-        if !draft.busy && !draft.is_changed() {
+        let busy = draft.sent.is_some();
+        if !busy && !draft.is_changed() {
             return None;
         }
         let wrong = draft.error.as_ref().map(|error| {
@@ -686,8 +800,8 @@ impl Rustgram {
                 .child(error.clone())
         });
         let high = SAVE + if wrong.is_some() { WRONG } else { 0. };
-        let button = active_button("business-save", if draft.busy { "" } else { t("lng_settings_save") })
-            .when(draft.busy, |el| el.child(anim::infinite_radial("business-busy", 20., 2., c("activeButtonFg"))))
+        let button = active_button("business-save", if busy { "" } else { t("lng_settings_save") })
+            .when(busy, |el| el.child(anim::infinite_radial("business-busy", 20., 2., c("activeButtonFg"))))
             .on_click(cx.listener(|this, _, window, cx| this.business_save(window, cx)));
         let bar = div()
             .flex_none()
@@ -707,7 +821,11 @@ impl Rustgram {
         match ask {
             Ask::Leave(_) => (
                 t("own_business_unsaved_title"),
-                label(t("own_business_unsaved")),
+                // What was sent before that goes on by itself.
+                label(t(match self.business.draft.as_ref().is_some_and(|draft| draft.sent.is_some()) {
+                    true => "own_business_unsaved_more",
+                    false => "own_business_unsaved",
+                })),
                 t("own_business_leave"),
                 "attentionButtonFg",
             ),
@@ -794,7 +912,7 @@ mod tests {
     use super::*;
 
     fn draft(area: Area, form: Form) -> Draft {
-        Draft { area, first: form.clone(), now: form, fields: Vec::new(), busy: false, error: None }
+        Draft { area, first: form.clone(), now: form, fields: Vec::new(), sent: None, error: None }
     }
 
     #[test]
@@ -820,6 +938,51 @@ mod tests {
         let Form::Bot(bot) = &mut page.now else { unreachable!() };
         bot.user = Some(7);
         assert!(page.is_changed());
+    }
+
+    #[test]
+    fn what_was_taken_away_elsewhere_is_not_given_back() {
+        let of = |user, stars, reply| {
+            let mut bot = Bot::nobody();
+            (bot.user, bot.rights.can_transfer_stars, bot.rights.can_reply) = (Some(user), stars, reply);
+            bot
+        };
+        let bot = |stars, reply| of(7, stars, reply);
+        let rights = |page: &Draft| match &page.now {
+            Form::Bot(bot) => (bot.user, bot.rights.can_transfer_stars, bot.rights.can_reply),
+            _ => unreachable!(),
+        };
+        let mut page = draft(Area::Bots, Form::Bot(bot(true, false)));
+        page.now = Form::Bot(bot(true, true));
+        // The stars were taken away on another device while answers were allowed here.
+        assert!(page.follow(Form::Bot(bot(false, false))) && page.is_changed());
+        assert_eq!(rights(&page), (Some(7), false, true));
+        // The request has come through although its answer was lost: nothing is new.
+        assert!(!page.follow(Form::Bot(bot(false, true))) && !page.is_changed());
+        // The bot itself is gone: what was chosen was about it, and not about the next one.
+        page.now = Form::Bot(bot(true, true));
+        assert!(page.follow(Form::Bot(Bot::nobody())) && !page.is_changed());
+        assert_eq!(rights(&page).0, None);
+        // A bot that is chosen here keeps what it is given here.
+        page.now = Form::Bot(bot(false, true));
+        assert!(page.follow(Form::Bot(of(8, true, false))) && page.is_changed());
+        assert_eq!(rights(&page), (Some(7), false, true));
+    }
+
+    #[test]
+    fn a_late_answer_is_for_its_own_draft() {
+        let place = |address: &str| Form::Place(Place { address: address.into(), ..Place::default() });
+        let page = Draft { now: place("one"), sent: Some((1, place("one"))), ..draft(Area::Place, place("")) };
+        // It is on its way: nothing is lost with the page, and nobody is told that it is.
+        assert!(page.is_changed() && !page.is_unsent());
+        let more = Draft { now: place("two"), ..page.clone() };
+        assert!(more.is_unsent());
+        // The page was left, opened again and sent again.
+        let mut state = State { draft: Some(Draft { sent: Some((2, place("two"))), ..more }), ..State::default() };
+        assert!(state.answered(1).is_none());
+        assert!(state.draft.as_ref().is_some_and(|draft| draft.sent.is_some()));
+        assert!(state.answered(2).is_some_and(|draft| draft.sent.is_none()));
+        assert!(state.answered(2).is_none());
     }
 
     #[test]

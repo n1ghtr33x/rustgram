@@ -6,7 +6,7 @@
 //! was written for nine in the morning stays nine in the morning when the
 //! clocks are turned, and it is Telegram that knows what this means elsewhere.
 
-use super::{Ask, Draft, Form, explained};
+use super::{Ask, Draft, Form, explained, pick};
 use crate::{
     kit::{
         boxes::Dialog,
@@ -45,6 +45,17 @@ impl Hours {
         let Some(from) = from else { return Self::default() };
         let week = normal(from.opening_hours.iter().map(|span| (span.start_minute, span.end_minute)).collect());
         Self { shown: !week.is_empty(), zone: from.time_zone_id.clone(), week }
+    }
+
+    /// What is chosen here on top of what was changed on another device since `first`
+    // ponytail: the week is one thing; days that were changed in both places
+    // would have to be told apart to keep both.
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        Self {
+            shown: pick(&self.shown, &first.shown, &other.shown),
+            zone: pick(&self.zone, &first.zone, &other.zone),
+            week: pick(&self.week, &first.week, &other.week),
+        }
     }
 
     /// What Telegram is given. Hours that are not shown, or a week without any,

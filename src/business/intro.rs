@@ -2,7 +2,7 @@
 //! text and a sticker. settings_chat_intro.cpp and AboutView of
 //! history_view_about_view.cpp
 
-use super::{Draft, Form, stickers::For};
+use super::{Draft, Form, pick, stickers::For};
 use crate::{
     kit::{field::field, lang::{say, t}, theme::c},
     messages::reactions::pixels,
@@ -27,6 +27,16 @@ impl Intro {
         let Some(from) = from else { return Self::default() };
         let sticker = from.sticker.as_ref().and_then(|sticker| sticker_items(std::slice::from_ref(sticker)).pop());
         Self { title: from.title.clone(), message: from.message.clone(), sticker }
+    }
+
+    /// What is chosen here on top of what was changed on another device since `first`
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        let file = |intro: &Self| intro.sticker.as_ref().map(|sticker| sticker.file);
+        Self {
+            title: pick(&self.title, &first.title, &other.title),
+            message: pick(&self.message, &first.message, &other.message),
+            sticker: if file(self) == file(first) { other } else { self }.sticker.clone(),
+        }
     }
 
     fn is_usual(&self) -> bool {

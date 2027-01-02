@@ -1480,3 +1480,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_business_file_unread" = "Some of the files could not be read.";
 "own_business_random_sticker" = "Use a random sticker";
 "own_gift_no_price" = "Could not find out what the upgrade costs.";
+"own_business_changed" = "This was changed on another device meanwhile. What you have not touched here is as it is there. Look through the page and save it again.";
+"own_business_not_saved" = "{page}: not saved. {reason}";
+"own_business_unsaved_more" = "The page is being saved, but what you have changed on it since then is not. Leave without the last changes?";

@@ -3,7 +3,7 @@
 //! settings_recipients_helper.cpp and BusinessRecipients of
 //! data_business_common.h
 
-use super::{Ask, Draft, Form};
+use super::{Ask, Draft, Form, pick};
 use crate::{
     kit::{
         boxes::Dialog,
@@ -20,6 +20,7 @@ use crate::{
     ui::{Rustgram, avatar, list_room},
 };
 use gpui::{AnyElement, Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
+use std::collections::HashSet;
 use tdlib_rs::types;
 
 /// EditFilterChatsListController is given this.
@@ -63,28 +64,40 @@ impl Who {
         Self { all_but: true, ..Self::default() }
     }
 
+    /// Telegram Desktop forgets `excluded_chat_ids` when all the chats but
+    /// some are chosen, and takes nobody for everybody (MakeValid). Both would
+    /// give a bot chats that it was kept away from as soon as the page is saved.
     pub fn read(from: &types::BusinessRecipients) -> Self {
         let chats = Chats {
             kinds: [from.select_new_chats, from.select_existing_chats, from.select_contacts, from.select_non_contacts],
             users: from.chat_ids.clone(),
         };
         let apart = Chats { users: from.excluded_chat_ids.clone(), ..Chats::default() };
-        match from.exclude_selected {
-            true => Self { all_but: true, included: Chats::default(), excluded: chats },
-            // MakeValid: nobody at all is not a choice.
-            false if chats.is_empty() => Self { all_but: true, included: chats, excluded: apart },
-            false => Self { all_but: false, included: chats, excluded: apart },
+        if !from.exclude_selected {
+            return Self { all_but: false, included: chats, excluded: apart };
         }
+        // Two lists of the same people: those whom the bot does not see.
+        let mut excluded = chats;
+        excluded.users.extend(apart.users);
+        let mut seen = HashSet::new();
+        excluded.users.retain(|user| seen.insert(*user));
+        Self { all_but: true, included: Chats::default(), excluded }
     }
 
     /// ForMessagesToMTP and ForBotsToMTP. Only a bot can be kept away from
-    /// people while the chats it sees are named.
+    /// people while the chats it sees are named. The order says nothing, so it
+    /// is always the same one: what is sent is compared with what comes back.
     pub fn wire(&self, bot: bool) -> types::BusinessRecipients {
         let chats = if self.all_but { &self.excluded } else { &self.included };
         let [select_new_chats, select_existing_chats, select_contacts, select_non_contacts] = chats.kinds;
+        let sorted = |users: &[i64]| {
+            let mut users = users.to_vec();
+            users.sort_unstable();
+            users
+        };
         types::BusinessRecipients {
-            chat_ids: chats.users.clone(),
-            excluded_chat_ids: if bot && !self.all_but { self.excluded.users.clone() } else { Vec::new() },
+            chat_ids: sorted(&chats.users),
+            excluded_chat_ids: if bot && !self.all_but { sorted(&self.excluded.users) } else { Vec::new() },
             select_existing_chats,
             select_new_chats,
             select_contacts,
@@ -96,6 +109,22 @@ impl Who {
     /// Whether nobody would be answered
     pub fn is_nobody(&self) -> bool {
         !self.all_but && self.included.is_empty()
+    }
+
+    /// What is chosen here on top of what was changed on another device since
+    /// `first`. Whoever was put on a side there or taken off it stays so.
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        let side = |now: &Chats, first: &Chats, other: &Chats| {
+            let mut users = now.users.clone();
+            users.retain(|user| other.users.contains(user) || !first.users.contains(user));
+            users.extend(other.users.iter().filter(|user| !first.users.contains(user) && !now.users.contains(user)));
+            let kinds = std::array::from_fn(|kind| pick(&now.kinds[kind], &first.kinds[kind], &other.kinds[kind]));
+            Chats { kinds, users }
+        };
+        let excluded = side(&self.excluded, &first.excluded, &other.excluded);
+        let mut included = side(&self.included, &first.included, &other.included);
+        included.users.retain(|user| !excluded.users.contains(user));
+        Self { all_but: pick(&self.all_but, &first.all_but, &other.all_but), included, excluded }
     }
 
     /// Takes what was chosen in the box. Somebody is on one side only.
@@ -260,7 +289,7 @@ impl Rustgram {
         let mut contacts: Vec<_> = self.people.iter().filter(|(_, person)| person.contact).collect();
         contacts.sort_by(|a, b| a.1.name.cmp(&b.1.name));
         users.extend(contacts.iter().map(|(id, _)| **id));
-        let mut seen = std::collections::HashSet::from([self.me]);
+        let mut seen = HashSet::from([self.me]);
         users.retain(|user| seen.insert(*user) && self.people.get(user).is_none_or(|person| !person.bot));
 
         let tick = || icon("history_sent", c("windowActiveTextFg"), pixels());
@@ -377,6 +406,46 @@ mod tests {
         for who in [all, some, Who::everybody()] {
             assert_eq!(Who::read(&who.wire(true)), who);
         }
+    }
+
+    /// The three lists of Telegram: the chosen ones, all but the chosen ones,
+    /// and the ones that are kept out of either.
+    #[test]
+    fn nobody_who_is_kept_out_comes_back() {
+        let sent = |exclude_selected, chats: &[i64], apart: &[i64]| types::BusinessRecipients {
+            chat_ids: chats.into(),
+            excluded_chat_ids: apart.into(),
+            exclude_selected,
+            ..Who::default().wire(true)
+        };
+        // A chat was taken away from the bot over the bar of that chat.
+        let who = Who::read(&sent(true, &[3], &[9, 3]));
+        assert!(who.all_but && who.included.is_empty());
+        assert_eq!(who.excluded.users, [3, 9]);
+        assert_eq!(who.wire(true), sent(true, &[3, 9], &[]));
+        let who = Who::read(&sent(false, &[1, 2], &[9]));
+        assert_eq!((&who.included.users, &who.excluded.users), (&vec![1, 2], &vec![9]));
+        assert_eq!(who.wire(true), sent(false, &[1, 2], &[9]));
+        // The last one who was chosen is gone: that is nobody, and not everybody else.
+        let who = Who::read(&sent(false, &[], &[9]));
+        assert!(!who.all_but && who.is_nobody());
+        assert_eq!(who.wire(true), sent(false, &[], &[9]));
+    }
+
+    #[test]
+    fn what_was_taken_away_elsewhere_stays_so() {
+        let all_but = |users: &[i64]| Who { excluded: Chats { users: users.into(), ..Chats::default() }, ..Who::everybody() };
+        let some = |users: &[i64], apart: &[i64]| Who {
+            all_but: false,
+            included: Chats { users: users.into(), ..Chats::default() },
+            excluded: Chats { users: apart.into(), ..Chats::default() },
+        };
+        // The seventh one is excluded here; there the fifth one was, and the third one is let in again.
+        assert_eq!(all_but(&[3, 7]).joined(&all_but(&[3]), &all_but(&[5])), all_but(&[7, 5]));
+        // The second one is excluded there and chosen here still.
+        assert_eq!(some(&[1, 2, 4], &[]).joined(&some(&[1, 2], &[]), &some(&[1], &[2])), some(&[1, 4], &[2]));
+        // Only some chats are left there.
+        assert_eq!(all_but(&[7]).joined(&all_but(&[]), &some(&[1], &[])), some(&[1], &[7]));
     }
 
     #[test]

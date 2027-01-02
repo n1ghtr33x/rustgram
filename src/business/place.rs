@@ -1,6 +1,6 @@
 //! Where a company is: settings_location.cpp
 
-use super::{Draft, Form};
+use super::{Draft, Form, pick};
 use crate::{
     kit::{field::field, input::TextInput, lang::{say, t}},
     messages::places,
@@ -29,6 +29,15 @@ impl Place {
             address: from.address.clone(),
             mapped: point.is_some(),
             typed: point.map(|at| format!("{}, {}", at.latitude, at.longitude)).unwrap_or_default(),
+        }
+    }
+
+    /// What is chosen here on top of what was changed on another device since `first`
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        Self {
+            address: pick(&self.address, &first.address, &other.address),
+            mapped: pick(&self.mapped, &first.mapped, &other.mapped),
+            typed: pick(&self.typed, &first.typed, &other.typed),
         }
     }
 

@@ -1,7 +1,7 @@
 //! What is answered without the user: the greeting and the message for when
 //! nobody is there. settings_greeting.cpp and settings_away_message.cpp
 
-use super::{Area, Ask, Draft, Form, recipients::Who, replies::Kind};
+use super::{Area, Ask, Draft, Form, pick, recipients::Who, replies::Kind};
 use crate::{
     kit::{boxes::Dialog, lang::{t, tn}, theme::c},
     settings::window::{Page, choice, gap, head, note, row, toggle},
@@ -36,6 +36,8 @@ pub struct Auto {
     /// From when to when with `When::Custom`
     pub custom: (i32, i32),
     pub offline: bool,
+    /// The quick reply with the messages, or 0. It may be called anything.
+    pub shortcut: i32,
 }
 
 impl Auto {
@@ -43,12 +45,13 @@ impl Auto {
     fn new(away: bool) -> Self {
         let now = model::now() as i32;
         let custom = (now, now + 86400);
-        Self { away, on: false, who: Who::everybody(), days: DAYS[0], when: When::Always, custom, offline: false }
+        Self { away, on: false, who: Who::everybody(), days: DAYS[0], when: When::Always, custom, offline: false, shortcut: 0 }
     }
 
     pub fn greeting(from: Option<&types::BusinessGreetingMessageSettings>) -> Self {
         let Some(from) = from else { return Self::new(false) };
-        Self { on: true, who: Who::read(&from.recipients), days: from.inactivity_days, ..Self::new(false) }
+        let (who, shortcut) = (Who::read(&from.recipients), from.shortcut_id);
+        Self { on: true, who, days: from.inactivity_days, shortcut, ..Self::new(false) }
     }
 
     pub fn away(from: Option<&types::BusinessAwayMessageSettings>) -> Self {
@@ -59,22 +62,37 @@ impl Auto {
             Schedule::OutsideOfOpeningHours => (When::Outside, new.custom),
             Schedule::Custom(at) => (When::Custom, (at.start_date, at.end_date)),
         };
-        Self { on: true, who: Who::read(&from.recipients), when, custom, offline: from.offline_only, ..new }
+        let (who, shortcut) = (Who::read(&from.recipients), from.shortcut_id);
+        Self { on: true, who, when, custom, offline: from.offline_only, shortcut, ..new }
     }
 
-    /// Nothing at all when it is switched off. `shortcut` has the messages.
-    pub fn greeting_wire(&self, shortcut: i32) -> Option<types::BusinessGreetingMessageSettings> {
+    /// What is chosen here on top of what was changed on another device since `first`
+    pub fn joined(&self, first: &Self, other: &Self) -> Self {
+        Self {
+            away: self.away,
+            on: pick(&self.on, &first.on, &other.on),
+            who: self.who.joined(&first.who, &other.who),
+            days: pick(&self.days, &first.days, &other.days),
+            when: pick(&self.when, &first.when, &other.when),
+            custom: pick(&self.custom, &first.custom, &other.custom),
+            offline: pick(&self.offline, &first.offline, &other.offline),
+            shortcut: other.shortcut,
+        }
+    }
+
+    /// Nothing at all when it is switched off
+    pub fn greeting_wire(&self) -> Option<types::BusinessGreetingMessageSettings> {
         (self.on && !self.away).then(|| types::BusinessGreetingMessageSettings {
-            shortcut_id: shortcut,
+            shortcut_id: self.shortcut,
             recipients: self.who.wire(false),
             inactivity_days: self.days,
         })
     }
 
-    pub fn away_wire(&self, shortcut: i32) -> Option<types::BusinessAwayMessageSettings> {
+    pub fn away_wire(&self) -> Option<types::BusinessAwayMessageSettings> {
         let (start_date, end_date) = self.custom;
         (self.on && self.away).then(|| types::BusinessAwayMessageSettings {
-            shortcut_id: shortcut,
+            shortcut_id: self.shortcut,
             recipients: self.who.wire(false),
             schedule: match self.when {
                 When::Always => Schedule::Always,
@@ -86,9 +104,8 @@ impl Auto {
     }
 
     pub fn same(&self, other: &Self) -> bool {
-        self.away == other.away
-            && self.greeting_wire(0) == other.greeting_wire(0)
-            && self.away_wire(0) == other.away_wire(0)
+        let wire = |auto: &Self| (auto.greeting_wire(), auto.away_wire());
+        self.away == other.away && wire(self) == wire(other)
     }
 
     pub fn kind(&self) -> Kind {
@@ -124,7 +141,7 @@ impl Rustgram {
             toggle("business-auto", words("lng_greeting_enable", "lng_away_enable"), on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // The messages are a quick reply of their own.
-                    if !on && !this.business_has_room(kind.name()) {
+                    if !on && !this.business_has_room(kind) {
                         let full = match kind {
                             Kind::Away => "lng_away_limit_reached",
                             _ => "lng_greeting_limit_reached",
@@ -139,7 +156,7 @@ impl Rustgram {
             return rows;
         }
         rows.push(gap().into_any_element());
-        let messages = self.business_reply_count(kind.name());
+        let messages = self.business_reply_count(kind);
         let label = match messages {
             0 => words("lng_greeting_create", "lng_away_create"),
             _ => t("lng_business_edit_messages"),
@@ -261,25 +278,37 @@ mod tests {
     fn nothing_is_sent_by_what_is_off() {
         let (hello, away) = (Auto::greeting(None), Auto::away(None));
         assert!(!hello.on && !away.on);
-        assert!(hello.greeting_wire(5).is_none() && away.away_wire(5).is_none());
+        assert!(hello.greeting_wire().is_none() && away.away_wire().is_none());
         // Each has a request of its own.
         let (hello, away) = (Auto { on: true, ..hello }, Auto { on: true, ..away });
-        assert!(hello.greeting_wire(5).is_some() && hello.away_wire(5).is_none());
-        assert!(away.away_wire(5).is_some() && away.greeting_wire(5).is_none());
+        assert!(hello.greeting_wire().is_some() && hello.away_wire().is_none());
+        assert!(away.away_wire().is_some() && away.greeting_wire().is_none());
         assert!(!hello.same(&Auto::greeting(None)) && !hello.same(&away));
     }
 
     #[test]
     fn what_is_chosen_comes_back() {
         let who = Who { all_but: true, excluded: Chats { users: vec![7], ..Chats::default() }, ..Who::default() };
-        let hello = Auto { on: true, who: who.clone(), days: 21, ..Auto::new(false) };
-        let sent = hello.greeting_wire(5).unwrap();
+        let hello = Auto { on: true, who: who.clone(), days: 21, shortcut: 5, ..Auto::new(false) };
+        let sent = hello.greeting_wire().unwrap();
         assert!(sent.recipients.exclude_selected && sent.recipients.chat_ids == [7] && sent.shortcut_id == 5);
         assert!(Auto::greeting(Some(&sent)).same(&hello));
+        // Its messages are found by the number, whatever they are called.
+        assert_eq!(Auto::greeting(Some(&sent)).shortcut, 5);
         for when in [When::Always, When::Outside, When::Custom] {
             let away = Auto { on: true, who: who.clone(), when, custom: (100, 200), offline: true, ..Auto::new(true) };
-            assert!(Auto::away(away.away_wire(5).as_ref()).same(&away), "{when:?}");
+            assert!(Auto::away(away.away_wire().as_ref()).same(&away), "{when:?}");
         }
+    }
+
+    #[test]
+    fn what_was_not_touched_is_taken_from_elsewhere() {
+        let first = Auto { on: true, ..Auto::new(true) };
+        let now = Auto { when: When::Outside, ..first.clone() };
+        // There it was switched off, and for those who are online too.
+        let other = Auto { on: false, offline: true, shortcut: 8, ..first.clone() };
+        let joined = now.joined(&first, &other);
+        assert!(!joined.on && joined.offline && joined.when == When::Outside && joined.shortcut == 8);
     }
 
     #[test]

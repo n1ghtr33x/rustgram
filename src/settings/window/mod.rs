@@ -442,7 +442,10 @@ impl Rustgram {
         settings.layer.before.set(settings.layer.shown.get());
         settings.page = page;
         settings.menu = None;
-        window.focus(&self.root_focus, cx);
+        // A late answer leads here too, while something else has the keys.
+        if self.is_in_front() {
+            window.focus(&self.root_focus, cx);
+        }
         match page {
             Page::Account => self.load_account(window, cx),
             Page::Notifications | Page::Kind(_) => {

@@ -3,7 +3,7 @@
 //! settings_quick_replies.cpp, settings_shortcut_messages.cpp and
 //! data_shortcut_messages.cpp
 
-use super::{Area, Ask, Menu, explained, stickers::For};
+use super::{Area, Ask, Draft, Form, Menu, explained, stickers::For};
 use crate::{
     kit::{
         anim,
@@ -37,8 +37,8 @@ const NAME: usize = 32;
 /// How many files go as one album
 const ALBUM: usize = 10;
 
-/// Whose page with messages it is. Telegram keeps the greeting and the message
-/// about being away as quick replies with these names.
+/// Whose page with messages it is. The greeting and the message about being
+/// away are quick replies too, and these are the names that they are made with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Hello,
@@ -48,7 +48,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Self::Hello => "hello",
             Self::Away => "away",
@@ -59,21 +59,21 @@ impl Kind {
 
 /// What an open page says of itself by the name: its title, what stands in the
 /// empty field, and the two lines while there is nothing
-fn words(name: &str) -> (String, &'static str, &'static str, String) {
-    match name {
-        "hello" => (
+fn words(kind: Kind, name: &str) -> (String, &'static str, &'static str, String) {
+    match (kind, name) {
+        (Kind::Hello, _) | (_, "hello") => (
             t("lng_greeting_title").into(),
             t("lng_greeting_message_placeholder"),
             t("lng_greeting_empty_title"),
             t("lng_greeting_empty_about").into(),
         ),
-        "away" => (
+        (Kind::Away, _) | (_, "away") => (
             t("lng_away_title").into(),
             t("lng_away_message_placeholder"),
             t("lng_away_empty_title"),
             t("lng_away_empty_about").into(),
         ),
-        name => (
+        (Kind::Own, name) => (
             format!("/{name}"),
             t("lng_replies_message_placeholder"),
             t("lng_replies_empty_title"),
@@ -207,13 +207,13 @@ impl Replies {
         self.known
     }
 
-    /// What Telegram calls the one with this name
-    pub fn number(&self, name: &str) -> i32 {
-        self.find(name).map_or(0, |reply| reply.id)
-    }
-
     fn find(&self, name: &str) -> Option<&Reply> {
         self.list.iter().find(|reply| reply.name == name)
+    }
+
+    /// The one with this number, or else with this name
+    fn of(&self, id: i32, name: &str) -> Option<&Reply> {
+        self.list.iter().find(|reply| reply.id == id).or_else(|| self.find(name))
     }
 
     fn told(&mut self, shortcut: &types::QuickReplyShortcut) {
@@ -289,39 +289,71 @@ impl Rustgram {
             }
             _ => return,
         }
+        self.business_auto_follow();
         // Its messages are wanted as soon as the first one has made it.
         self.business_want_items(cx);
         cx.notify();
     }
 
-    /// The name that the open page is about
-    fn business_reply_name(&self) -> Option<String> {
+    fn business_reply_kind(&self) -> Option<Kind> {
         match self.business_area()? {
-            Area::Reply(Kind::Own) => Some(self.business.replies.open.clone()),
-            Area::Reply(kind) => Some(kind.name().into()),
+            Area::Reply(kind) => Some(kind),
             _ => None,
         }
     }
 
+    /// The name that the open page is about
+    fn business_reply_name(&self) -> Option<String> {
+        let kind = self.business_reply_kind()?;
+        let usual = if kind == Kind::Own { &self.business.replies.open } else { kind.name() };
+        Some(self.business_reply_of(kind).map_or(usual, |reply| &reply.name).into())
+    }
+
     fn business_reply_open(&self) -> Option<&Reply> {
-        self.business.replies.find(&self.business_reply_name()?)
+        self.business_reply_of(self.business_reply_kind()?)
+    }
+
+    /// The quick reply that a page is about. Telegram says by its number which
+    /// one greets, and it may have got another name since; the name finds only
+    /// one that nothing is said of yet.
+    pub fn business_reply_of(&self, kind: Kind) -> Option<&Reply> {
+        let area = match kind {
+            Kind::Hello => Area::Hello,
+            Kind::Away => Area::Away,
+            Kind::Own => return self.business.replies.find(&self.business.replies.open),
+        };
+        let told = match self.business.known.get(&area) {
+            Some(Form::Auto(auto)) => auto.shortcut,
+            _ => 0,
+        };
+        self.business.replies.of(told, kind.name())
     }
 
     fn business_writing(&self) -> Option<Writing> {
         self.business.replies.writing.get(&self.business_reply_name()?).cloned()
     }
 
-    /// How many messages there are to send
-    pub fn business_reply_count(&self, name: &str) -> i32 {
-        self.business.replies.find(name).map_or(0, |reply| reply.count)
+    /// The messages of the open page may have gone and come again as another
+    /// quick reply. Telegram has to be told which one is sent, so that counts
+    /// for a change of the page.
+    pub fn business_auto_follow(&mut self) {
+        let Some(Draft { now: Form::Auto(auto), .. }) = &self.business.draft else { return };
+        let Some(id) = self.business_reply_of(auto.kind()).map(|reply| reply.id) else { return };
+        if let Some(Draft { now: Form::Auto(auto), .. }) = &mut self.business.draft {
+            auto.shortcut = id;
+        }
     }
 
-    /// ShortcutExistsValue and ShortcutsLimitValue: whether the messages of this
-    /// name have a place, or can have one
-    pub fn business_has_room(&self, name: &str) -> bool {
-        let replies = &self.business.replies;
+    /// How many messages there are to send
+    pub fn business_reply_count(&self, kind: Kind) -> i32 {
+        self.business_reply_of(kind).map_or(0, |reply| reply.count)
+    }
+
+    /// ShortcutExistsValue and ShortcutsLimitValue: whether these messages have
+    /// a place, or can have one
+    pub fn business_has_room(&self, kind: Kind) -> bool {
         let most = self.business_most("quick_reply_shortcut_count_max", 100);
-        replies.find(name).is_some() || (replies.list.len() as i64) < most
+        self.business_reply_of(kind).is_some() || (self.business.replies.list.len() as i64) < most
     }
 
     fn business_want_items(&mut self, cx: &mut Context<Self>) {
@@ -350,9 +382,9 @@ impl Rustgram {
     /// The page with the messages of one of them opens.
     pub fn business_reply_begin(&mut self, cx: &mut Context<Self>) {
         self.business_want_items(cx);
-        let Some(name) = self.business_reply_name() else { return };
+        let (Some(kind), Some(name)) = (self.business_reply_kind(), self.business_reply_name()) else { return };
         if let std::collections::hash_map::Entry::Vacant(place) = self.business.replies.writing.entry(name) {
-            let hint = words(place.key()).1;
+            let hint = words(kind, place.key()).1;
             let field = cx.new(|cx| TextInput::new(hint, cx).multiline().rich());
             cx.subscribe(&field, |this, _, event, cx| match event {
                 InputEvent::Submitted => this.business_reply_send(cx),
@@ -457,10 +489,10 @@ impl Rustgram {
     /// part is a message, or an album. `text` comes back to the field when it
     /// fails. Says whether there is room for them.
     fn business_reply_add(&mut self, parts: Vec<Vec<InputMessageContent>>, text: Option<Written>, cx: &mut Context<Self>) -> bool {
-        let Some(name) = self.business_reply_name() else { return false };
+        let (Some(kind), Some(name)) = (self.business_reply_kind(), self.business_reply_name()) else { return false };
         let most = self.business_most("quick_reply_shortcut_message_count_max", 20);
         let new: usize = parts.iter().map(Vec::len).sum();
-        if self.business_reply_count(&name) as i64 + new as i64 > most {
+        if self.business_reply_count(kind) as i64 + new as i64 > most {
             self.notify_user(tn("lng_business_limit_reached", most, &[]), cx);
             return false;
         }
@@ -510,6 +542,7 @@ impl Rustgram {
         }
         items.push(item);
         reply.count = items.len() as i32;
+        self.business_auto_follow();
         self.business_reply_end();
     }
 
@@ -751,11 +784,11 @@ impl Rustgram {
 
     /// The title of an open page whose name is not always the same
     pub fn business_reply_title(&self) -> Option<String> {
-        Some(words(&self.business_reply_name()?).0)
+        Some(words(self.business_reply_kind()?, &self.business_reply_name()?).0)
     }
 
     pub fn business_reply_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(name) = self.business_reply_name() else { return Vec::new() };
+        let (Some(kind), Some(name)) = (self.business_reply_kind(), self.business_reply_name()) else { return Vec::new() };
         let context = self.plain_context(self.me, WIDTH, window.scale_factor(), cx);
         let open = self.business_reply_open();
         let items = open.and_then(|reply| reply.items.as_ref()).map(Vec::as_slice).unwrap_or_default();
@@ -789,7 +822,7 @@ impl Rustgram {
         });
         let rows: Vec<_> = rows.collect();
         let empty = rows.is_empty().then(|| {
-            let (_, _, title, about) = words(&name);
+            let (_, _, title, about) = words(kind, &name);
             div().flex_1().flex().items_center().justify_center().p(px(20.)).child(
                 div()
                     .max_w(px(260.))
@@ -989,21 +1022,36 @@ mod tests {
         }
     }
 
+    fn shortcut(id: i32, name: &str, message_count: i32) -> types::QuickReplyShortcut {
+        let first_message = types::QuickReplyMessage {
+            id: 1,
+            sending_state: None,
+            can_be_edited: true,
+            reply_to_message_id: 0,
+            via_bot_user_id: 0,
+            media_album_id: 0,
+            content: text_content(&Written::default()),
+            reply_markup: None,
+        };
+        types::QuickReplyShortcut { id, name: name.into(), first_message, message_count }
+    }
+
+    /// The greeting was renamed, and another reply has got its usual name.
+    #[test]
+    fn what_greets_is_found_by_its_number() {
+        let mut replies = Replies::default();
+        replies.told(&shortcut(4, "welcome", 1));
+        replies.told(&shortcut(7, "hello", 3));
+        let of = |id| replies.of(id, "hello").map(|reply| reply.id);
+        assert_eq!((of(4), of(0), of(9)), (Some(4), Some(7), Some(7)));
+        assert!(Replies::default().of(0, "hello").is_none());
+    }
+
     #[test]
     fn what_is_offered_after_the_slash() {
         let mut replies = Replies::default();
         for (id, name, count) in [(3, "Address", 1), (1, "adieu", 2), (2, "empty", 0)] {
-            let first_message = types::QuickReplyMessage {
-                id: 1,
-                sending_state: None,
-                can_be_edited: true,
-                reply_to_message_id: 0,
-                via_bot_user_id: 0,
-                media_album_id: 0,
-                content: text_content(&Written::default()),
-                reply_markup: None,
-            };
-            replies.told(&types::QuickReplyShortcut { id, name: name.into(), first_message, message_count: count });
+            replies.told(&shortcut(id, name, count));
         }
         let names = |query| replies.fitting(query).into_iter().map(|reply| reply.name).collect::<Vec<_>>();
         // In the order they were made, whatever the letters are, and none without messages

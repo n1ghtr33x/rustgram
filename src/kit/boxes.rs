@@ -649,6 +649,8 @@ impl Rustgram {
             self.cancel_pending();
         }
         match (&self.dialog, focus) {
+            // A late answer has closed it: `bring` chooses the focus later.
+            _ if !self.is_in_front() => {}
             (Some(_), Some(focus)) => window.focus(&focus, cx),
             (Some(under), None) => self.box_focus(under, window, cx),
             (None, _) if self.settings.is_some() => window.focus(&self.root_focus, cx),

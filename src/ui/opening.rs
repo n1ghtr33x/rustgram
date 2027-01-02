@@ -250,6 +250,7 @@ impl Rustgram {
         self.link_bar_anew(cx);
         self.menu = None;
         self.chat_menu = None;
+        self.business.bars.menu = None;
         self.close_corner_menu();
         self.panel.open = false;
         self.photos.clear();
