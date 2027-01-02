@@ -85,6 +85,41 @@ pub fn gift(id: i64, file: i32, stars: i64, left: Option<(i32, i32)>) -> types::
     }
 }
 
+/// What the made-up shop sells
+pub fn shop() -> Vec<types::AvailableGift> {
+    let sold = |gift: types::Gift, resale_count, min_resale_star_count| types::AvailableGift {
+        title: String::new(),
+        gift,
+        resale_count,
+        min_resale_star_count,
+    };
+    let premium = types::Gift { is_premium: true, ..gift(8, 2, 700, Some((800, 5_000))) };
+    vec![
+        sold(gift(1, 3, 50, None), 0, 0),
+        sold(gift(2, 2, 200, Some((12_400, 100_000))), 0, 0),
+        sold(gift(3, 3, 500, Some((0, 5_000))), 12, 700),
+        sold(gift(4, 2, 300, Some((0, 2_000))), 0, 0),
+        sold(premium, 0, 0),
+        sold(gift(5, 3, 15, None), 0, 0),
+        sold(gift(6, 2, 25, None), 0, 0),
+        sold(gift(7, 2, 9_000, None), 0, 0),
+    ]
+}
+
+pub fn premium() -> Vec<types::PremiumGiftPaymentOption> {
+    [(3, 1_199, 0), (6, 1_599, 33), (12, 2_899, 39)]
+        .map(|(month_count, amount, discount_percentage)| types::PremiumGiftPaymentOption {
+            currency: "USD".into(),
+            amount,
+            star_count: 0,
+            discount_percentage,
+            month_count,
+            store_product_id: String::new(),
+            sticker: Some(sticker(3)),
+        })
+        .into()
+}
+
 /// Its model, symbol and backdrop go by its number.
 pub fn unique(number: i32) -> types::UpgradedGift {
     let rare = |per_mille| UpgradedGiftAttributeRarity::PerMille(types::UpgradedGiftAttributeRarityPerMille { per_mille });
@@ -294,11 +329,32 @@ impl Rustgram {
         if let Act::Sell { id } = &ask.act {
             self.gifts.demo.gifts.values_mut().for_each(|all| all.retain(|gift| gift.received_gift_id != *id));
         }
+        if let Act::Send { gift, to, text, .. } = &ask.act
+            && let Some(sold) = shop().into_iter().find(|one| one.gift.id == *gift)
+        {
+            self.demo_gift_came(sold.gift, *to, text.clone());
+        }
         match ask.price {
             Sum::Stars(price) => self.stars.own = Some(self.stars.balance() - Amount::whole(price)),
             Sum::Ton(price) => self.stars.ton = self.stars.ton.map(|own| own - words::cents(price)),
             Sum::Free => {}
         }
+    }
+
+    /// What was sent is among the gifts of whoever got it.
+    fn demo_gift_came(&mut self, gift: types::Gift, to: i64, text: types::FormattedText) {
+        let mut all = self.gifts.demo.of(to);
+        let sell_star_count = gift.default_sell_star_count;
+        all.insert(0, types::ReceivedGift {
+            received_gift_id: format!("demo-sent-{to}-{}", all.len()),
+            sender_id: Some(crate::stars::sender(self.me, true)),
+            text,
+            is_saved: true,
+            date: model::now() as i32,
+            sell_star_count,
+            ..super::view::bare(SentGift::Regular(types::SentGiftRegular { gift }))
+        });
+        self.gifts.demo.gifts.insert(to, all);
     }
 
     pub fn gift_demo_count(&self, peer: i64) -> i32 {

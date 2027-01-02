@@ -246,6 +246,14 @@ impl Rustgram {
         self.gift_show(View { gift, owner, mine: false, sent: false }, window, cx);
     }
 
+    /// What stands beside the name of somebody has changed.
+    pub fn gift_learn_worn(&mut self, owner: i64, status: Option<&types::EmojiStatus>) {
+        match status.map(|status| &status.r#type) {
+            Some(EmojiStatusType::UpgradedGift(gift)) => _ = self.gifts.worn.insert(owner, gift.upgraded_gift_id),
+            _ => _ = self.gifts.worn.remove(&owner),
+        }
+    }
+
     /// The gift that somebody wears beside the name
     pub(super) fn gift_worn(&self, owner: i64) -> i64 {
         self.gifts.worn.get(&owner).copied().unwrap_or(0)
@@ -706,4 +714,46 @@ async fn set_pinned(owner: i64, id: &str, on: bool, client: i32) -> Result<bool,
     .await?;
     let Some(all) = pinned(&now.gifts, id, on, most) else { return Ok(false) };
     functions::set_pinned_gifts(owner, all, client).await.map(|()| true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::demo, *};
+
+    fn view(mut change: impl FnMut(&mut types::ReceivedGift)) -> View {
+        let mut gift = bare(SentGift::Upgraded(types::SentGiftUpgraded { gift: demo::unique(7) }));
+        (gift.received_gift_id, gift.is_saved) = ("7_1".into(), true);
+        change(&mut gift);
+        View { gift, owner: 1, mine: true, sent: false }
+    }
+
+    #[test]
+    fn only_the_owner_does_something_with_a_gift() {
+        assert_eq!(steps(&view(|_| ()), 0), [Step::Pin(true), Step::Link, Step::Show(false), Step::Wear(true)]);
+        assert_eq!(steps(&view(|gift| gift.is_pinned = true), 7)[..2], [Step::Pin(false), Step::Link]);
+        assert_eq!(steps(&view(|_| ()), 7).last(), Some(&Step::Wear(false)));
+        // A hidden gift cannot be pinned.
+        assert_eq!(steps(&view(|gift| gift.is_saved = false), 0)[0], Step::Link);
+        let other = View { mine: false, ..view(|_| ()) };
+        assert_eq!(steps(&other, 0), [Step::Link]);
+        // Telegram has not told which gift of the account it is.
+        assert_eq!(steps(&view(|gift| gift.received_gift_id.clear()), 0), [Step::Link]);
+    }
+
+    #[test]
+    fn a_pin_keeps_the_others_and_their_order() {
+        let gift = |id: &str, is_pinned| types::ReceivedGift { received_gift_id: id.into(), is_pinned, ..view(|_| ()).gift };
+        let now = [gift("a", true), gift("b", true), gift("c", false)];
+        let after = |id, on, most| pinned(&now, id, on, most).map(|all| all.join(" "));
+        assert_eq!(after("c", true, 3).as_deref(), Some("c a b"));
+        assert_eq!(after("a", true, 3).as_deref(), Some("a b"));
+        assert_eq!(after("a", false, 3).as_deref(), Some("b"));
+        assert_eq!(after("c", true, 2), None);
+    }
+
+    #[test]
+    fn how_rare_a_part_is() {
+        let of = |per_mille| rarity(&Rarity::PerMille(types::UpgradedGiftAttributeRarityPerMille { per_mille }));
+        assert_eq!([of(0), of(4), of(12), of(20)], ["<0.1%", "0.4%", "1.2%", "2%"]);
+    }
 }

@@ -11,7 +11,7 @@ use crate::{
         theme::c,
     },
     stars::{
-        STAR, amount::grouped, sender,
+        sender,
         sheet::{Bill, Paying, centered, title, verdict, Verdict},
         topup::Why,
     },
@@ -55,7 +55,7 @@ impl Sum {
         self.price().map(|price| worth(&price))
     }
 
-    fn stars(self) -> i64 {
+    pub fn stars(self) -> i64 {
         if let Self::Stars(count) = self { count } else { 0 }
     }
 }
@@ -122,6 +122,20 @@ pub struct Ask {
     pub done: String,
 }
 
+impl Ask {
+    /// The same question with the sum that Telegram wants now
+    fn at(mut self, now: Sum) -> Self {
+        let text = |sum: Sum| sum.text().unwrap_or_default();
+        let (old, new) = (text(self.price), text(now));
+        if !old.is_empty() {
+            self.button = self.button.replace(&old, &new);
+            self.words = self.words.replace(&old, &new);
+        }
+        self.price = now;
+        self
+    }
+}
+
 /// How it went
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -137,6 +151,36 @@ pub enum Outcome {
 pub struct Fault {
     pub error: Error,
     pub paying: bool,
+}
+
+/// What follows an error
+#[derive(Debug, PartialEq)]
+enum After {
+    /// The gift is not what it was: what is shown is read anew.
+    Gone(String),
+    /// It broke off before anything was asked to be paid.
+    NotSent(String),
+    /// Nobody knows whether it was paid, so that is read anew.
+    Unknown,
+    /// So many stars are wanted.
+    Poor(i64),
+    Refused,
+}
+
+impl Fault {
+    fn after(&self, price: Sum) -> After {
+        let message = self.error.message.as_str();
+        if let Some(words) = words_of(message) {
+            return After::Gone(words);
+        }
+        match (verdict(&self.error, true), price) {
+            (Verdict::Unknown, _) if !self.paying => After::NotSent(tf("own_did_not_work", &[("reason", message)])),
+            (Verdict::Unknown, _) => After::Unknown,
+            (Verdict::Poor, Sum::Stars(price)) => After::Poor(price),
+            (Verdict::Poor, _) => After::NotSent(t("own_gift_no_ton").into()),
+            _ => After::Refused,
+        }
+    }
 }
 
 /// What a gift of the shop costs now, when that is not what was shown.
@@ -268,12 +312,16 @@ impl Rustgram {
     fn gift_done(&mut self, serial: u64, ask: Ask, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         if let Outcome::Repriced(now) = outcome {
             let told = tf("lng_gift_buy_price_change_text", &[("price", &now.text().unwrap_or_default())]);
+            let asked = ask.at(now);
             if let Some(Page::Ask(ask)) = self.gift_page(serial) {
                 // The new sum is on the button, and it takes another press.
-                ask.button = ask.button.replace(&ask.price.text().unwrap_or_default(), &now.text().unwrap_or_default());
-                ask.price = now;
+                *ask = asked;
+                return self.star_tell(serial, format!("{}\n{told}", t("lng_gift_buy_price_change_title")), cx);
             }
-            return self.star_tell(serial, format!("{}\n{told}", t("lng_gift_buy_price_change_title")), cx);
+            // The box with the letter keeps the old sum, so a new one asks.
+            let title = t("lng_gift_buy_price_change_title").into();
+            self.gift_ask(Ask { title, words: told, ..asked }, window, cx);
+            return;
         }
         self.star_close(serial, window, cx);
         self.star_reread(cx);
@@ -290,27 +338,21 @@ impl Rustgram {
     }
 
     fn gift_failed(&mut self, serial: u64, ask: &Ask, fault: &Fault, window: &mut Window, cx: &mut Context<Self>) {
-        let Fault { error, paying } = fault;
-        let verdict = verdict(error, true);
-        if let Some(words) = words_of(&error.message) {
-            self.gift_reread(cx);
-            return self.star_tell(serial, words, cx);
-        }
-        match (verdict, ask.price) {
-            // Nothing had been asked to be paid when it broke off.
-            (Verdict::Unknown, _) if !paying => {
-                self.star_tell(serial, tf("own_did_not_work", &[("reason", &error.message)]), cx)
-            }
-            (Verdict::Unknown, _) => {
+        match fault.after(ask.price) {
+            After::Gone(words) => {
                 self.gift_reread(cx);
-                self.star_wrong(serial, error, window, cx);
+                self.star_tell(serial, words, cx)
             }
-            (Verdict::Poor, Sum::Stars(price)) => {
+            After::NotSent(words) => self.star_tell(serial, words, cx),
+            After::Unknown => {
+                self.gift_reread(cx);
+                self.star_wrong(serial, &fault.error, window, cx);
+            }
+            After::Poor(price) => {
                 self.star_reread(cx);
                 self.star_top_up(price, Why::Gift, window, cx);
             }
-            (Verdict::Poor, _) => self.star_tell(serial, t("own_gift_no_ton").into(), cx),
-            _ => self.star_wrong(serial, error, window, cx),
+            After::Refused => self.star_wrong(serial, &fault.error, window, cx),
         }
     }
 
@@ -330,11 +372,6 @@ impl Rustgram {
     }
 }
 
-/// A number of stars with its sign, as it stands on a button
-pub fn star_sum(count: i64) -> String {
-    format!("{STAR} {}", grouped(count.max(0) as u128))
-}
-
 /// The question of ConfirmConvertStarGift
 pub fn ask_sell(id: String, stars: i64, from: &str) -> Ask {
     let words = match from.is_empty() {
@@ -349,5 +386,90 @@ pub fn ask_sell(id: String, stars: i64, from: &str) -> Ask {
         price: Sum::Free,
         act: Act::Sell { id },
         done: tn("lng_gift_got_stars", stars, &[]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::demo, *};
+
+    fn sold(id: i64, stars: i64, rise: i64) -> types::AvailableGift {
+        let gift = types::Gift { upgrade_star_count: rise, ..demo::gift(id, 2, stars, None) };
+        types::AvailableGift { gift, resale_count: 0, min_resale_star_count: 0, title: String::new() }
+    }
+
+    fn fault(code: i32, message: &str, paying: bool) -> Fault {
+        Fault { error: Error { code, message: message.into() }, paying }
+    }
+
+    #[test]
+    fn another_price_is_asked_about_again() {
+        let shop = [sold(1, 50, 0), sold(2, 200, 100)];
+        assert_eq!(repriced(&shop, 1, false, Sum::Stars(50)), Some(None));
+        assert_eq!(repriced(&shop, 1, false, Sum::Stars(49)), Some(Some(Sum::Stars(50))));
+        // A lower one is not paid without a word either.
+        assert_eq!(repriced(&shop, 1, false, Sum::Stars(51)), Some(Some(Sum::Stars(50))));
+        assert_eq!(repriced(&shop, 2, true, Sum::Stars(300)), Some(None));
+        assert_eq!(repriced(&shop, 2, true, Sum::Stars(200)), Some(Some(Sum::Stars(300))));
+        // It is not sold any more, or its price is no number of stars.
+        assert_eq!(repriced(&shop, 3, false, Sum::Stars(50)), None);
+        assert_eq!(repriced(&[sold(1, i64::MAX, 1)], 1, true, Sum::Stars(1)), None);
+    }
+
+    #[test]
+    fn the_new_sum_is_on_the_button() {
+        let price = Sum::Stars(1_500);
+        let ask = Ask {
+            face: 0,
+            title: String::new(),
+            words: format!("Купить за {}?", price.text().unwrap()),
+            button: format!("Заплатить {}", price.text().unwrap()),
+            price,
+            act: Act::Buy { name: "SpaceCat-7".into(), to: 5 },
+            done: String::new(),
+        };
+        let now = ask.clone().at(Sum::Ton(250));
+        let text = Sum::Ton(250).text().unwrap();
+        assert_eq!((now.price, now.button, now.words), (Sum::Ton(250), format!("Заплатить {text}"), format!("Купить за {text}?")));
+        // What is bought, and for whom, stays.
+        assert_eq!(now.act, ask.act);
+    }
+
+    #[test]
+    fn a_lost_answer_is_not_a_refusal() {
+        let price = Sum::Stars(50);
+        for lost in [fault(500, "Request aborted", true), fault(-1, "", true), fault(400, "Timeout", true)] {
+            assert_eq!(lost.after(price), After::Unknown, "{lost:?}");
+        }
+        // The list of gifts did not come: nothing was asked to be paid.
+        assert!(matches!(fault(500, "Request aborted", false).after(price), After::NotSent(_)));
+        assert_eq!(fault(400, "BALANCE_TOO_LOW", true).after(price), After::Poor(50));
+        assert!(matches!(fault(400, "BALANCE_TOO_LOW", true).after(Sum::Ton(5)), After::NotSent(_)));
+        assert!(matches!(fault(400, "STARGIFT_USAGE_LIMITED", true).after(price), After::Gone(_)));
+        assert!(matches!(fault(400, "Wrong upgrade price specified", true).after(price), After::Gone(_)));
+        assert_eq!(fault(400, "SOMETHING_ELSE", true).after(price), After::Refused);
+    }
+
+    #[test]
+    fn nothing_is_done_twice_at_once() {
+        let send = |gift, to, rises| Act::Send { gift, to, text: Default::default(), hidden: rises, rises };
+        // Another text or another sum is no reason to pay meanwhile.
+        assert_eq!(send(1, 2, false).key(), send(1, 2, true).key());
+        assert_ne!(send(1, 2, false).key(), send(1, 3, false).key());
+        let id = || "7_1".to_string();
+        let own = [
+            Act::Sell { id: id() },
+            Act::Upgrade { id: id(), keep: true },
+            Act::Transfer { id: id(), to: 4 },
+            Act::Forget { id: id() },
+        ];
+        assert!(own.iter().all(|act| act.key() == own[0].key()));
+        let first = Paying::of(-5, own[0].key());
+        assert!(first.is_some());
+        assert!(Paying::of(-5, own[2].key()).is_none());
+        // The other account pays for itself.
+        assert!(Paying::of(-6, own[2].key()).is_some());
+        drop(first);
+        assert!(Paying::of(-5, own[2].key()).is_some());
     }
 }

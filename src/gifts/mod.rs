@@ -9,6 +9,7 @@ mod demo;
 pub mod look;
 mod note;
 mod shelf;
+pub mod shop;
 mod tile;
 mod view;
 pub mod words;
@@ -54,12 +55,22 @@ pub enum Page {
     Name(shelf::Naming),
     /// Whether a collection goes away
     Drop(i32),
+    /// Whom something is for
+    To(shop::To),
+    Shop(shop::Shop),
+    /// The words that go with a gift
+    Write(shop::Letter),
 }
 
 impl Page {
     /// Where the keys go when it opens
     pub fn field(&self) -> Option<gpui::Entity<crate::kit::input::TextInput>> {
-        if let Self::Name(naming) = self { Some(naming.field.clone()) } else { None }
+        match self {
+            Self::Name(naming) => Some(naming.field.clone()),
+            Self::To(to) => Some(to.query.clone()),
+            Self::Write(letter) => Some(letter.field.clone()),
+            _ => None,
+        }
     }
 }
 
@@ -159,6 +170,9 @@ impl Rustgram {
                 self.gift_collection_change(shelf::Change::Delete(collection), cx);
             }
             Page::Ask(ask) => self.gift_do(serial, ask, window, cx),
+            Page::Write(letter) => self.gift_send(serial, letter, window, cx),
+            // A row or a tile is pressed there, and no button.
+            Page::To(_) | Page::Shop(_) => {}
             Page::Wear(view) => {
                 self.star_close(serial, window, cx);
                 if let Some(gift) = view::unique(&view.gift) {
@@ -176,6 +190,9 @@ impl Rustgram {
             Page::Note(note) => self.gift_note_box(bill, note, cx),
             Page::Name(naming) => self.gift_name_box(bill, naming, cx),
             Page::Drop(_) => self.gift_drop_box(bill, cx),
+            Page::To(to) => self.gift_to_box(bill, to, cx),
+            Page::Shop(shop) => self.gift_shop_box(bill, shop, cx),
+            Page::Write(letter) => self.gift_write_box(bill, letter, cx),
         }
     }
 
@@ -226,6 +243,7 @@ impl Rustgram {
                     }
                 })
             }
+            Act::Send { .. } => self.gift_sent(window, cx),
             _ => {
                 // The card of a gift that was given away, or has become another
                 // one, says what is not so any more.
