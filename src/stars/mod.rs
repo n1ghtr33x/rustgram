@@ -188,6 +188,7 @@ impl Rustgram {
                 let (id, full) = (user.user_id, user.user_full_info);
                 self.stars.payers.insert(id, full.incoming_paid_message_star_count);
                 self.stars.fees.insert(id, full.outgoing_paid_message_star_count);
+                self.gift_note_full(id, &full);
             }
             _ => return,
         }

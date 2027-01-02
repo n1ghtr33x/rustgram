@@ -475,7 +475,7 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
         }
         Content::MessageRefundedUpgradedGift(_) => t("lng_action_gift_refunded").into(),
         Content::MessageUpgradedGiftPurchaseOffer(m) => {
-            let gift = format!("{} #{}", m.gift.title, m.gift.number);
+            let gift = crate::gifts::name(&m.gift);
             let cost = worth(&m.price);
             match out {
                 true => tf("lng_action_gift_offer_you", &[("cost", &cost), ("name", &gift)]),
@@ -483,7 +483,7 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
             }
         }
         Content::MessageUpgradedGiftPurchaseOfferRejected(m) => {
-            let gift = format!("{} #{}", m.gift.title, m.gift.number);
+            let gift = crate::gifts::name(&m.gift);
             let cost = worth(&m.price);
             match (m.was_expired, out) {
                 (true, true) => t("lng_action_gift_offer_state_expired").into(),

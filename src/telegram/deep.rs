@@ -38,6 +38,8 @@ enum Place {
     Wallpaper(String),
     /// A collectible gift, by its name
     Gift(String),
+    /// A gift that is sold by auction
+    Auction(String),
     /// A link that gives Premium
     GiftCode(String),
     /// What Telegram, or nobody here, can do with it
@@ -115,6 +117,7 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::LanguagePack(link) => Place::Language(link.language_pack_id),
         Kind::Background(link) => Place::Wallpaper(link.background_name),
         Kind::UpgradedGift(link) => Place::Gift(link.name),
+        Kind::GiftAuction(link) => Place::Auction(link.auction_id),
         Kind::PremiumGiftCode(link) => Place::GiftCode(link.code),
         // internalLinkTypeTheme: «TDLib has no theme support yet»
         Kind::Theme(_) => Place::Told(t("own_link_theme").into()),
@@ -201,6 +204,7 @@ impl Rustgram {
             Place::Language(pack) => self.interface_ask(pack, window, cx),
             Place::Wallpaper(name) => self.wallpaper_show(name, window, cx),
             Place::Gift(name) => self.gift_open_link(name, window, cx),
+            Place::Auction(id) => self.gift_auction(id, 0, true, window, cx),
             Place::GiftCode(code) => self.gift_open_code(code, window, cx),
             Place::Told(text) => self.ask(Dialog::Notice(text), window, cx),
             Place::Unknown => match crate::messages::interact::web_address(&url) {
