@@ -60,6 +60,7 @@ fn main() {
         std::process::exit(if tray::finish_other() { 0 } else { 1 });
     }
     restart::wait();
+    app::home::ready();
     if log::set_logger(&Warnings).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }

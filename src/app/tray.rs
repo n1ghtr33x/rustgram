@@ -146,6 +146,16 @@ fn names() -> (PCWSTR, PCWSTR) {
     }
 }
 
+/// The mutex of the folder with the accounts, which every copy has as long as it
+/// runs. By the names above a copy does not find one of another kind: the usual
+/// one of another build, if `told` has named its folder, or the other way round.
+/// TDLib has to be alone there. Beside it the class of that copy's window.
+fn folder_names(root: &std::path::Path, told: bool) -> [HSTRING; 2] {
+    let mark = home::mark_of(root);
+    let class = if told { "RustgramTray".into() } else { format!("RustgramTray{mark}") };
+    [format!("Local\\Rustgram-data{mark}"), class].map(HSTRING::from)
+}
+
 /// Gives a link to the copy that runs already. Tells whether it was taken: an
 /// older copy knows nothing about links.
 fn give(window: HWND, link: &str) -> bool {
@@ -172,10 +182,24 @@ fn given(data: &COPYDATASTRUCT) -> Option<String> {
     outside::checked(text).or_else(|| outside::files(text))
 }
 
-/// Whether another copy is running already. It gets the link or `message` then.
+/// Whether another copy is running already, here or in the same folder. It gets
+/// the link or `message` then.
 fn pass(message: u32, link: Option<&str>) -> bool {
     let (mutex, class) = names();
-    // SAFETY: the names are static; the mutex is kept until the process ends.
+    if hand_over(mutex, class, message, link) {
+        return true;
+    }
+    // Made-up chats have no folder.
+    if outside::is_demo() {
+        return false;
+    }
+    let [mutex, class] = folder_names(&crate::telegram::td::root(), home::told().is_some());
+    hand_over(PCWSTR(mutex.as_ptr()), PCWSTR(class.as_ptr()), message, link)
+}
+
+/// Takes the mutex, unless another copy has it: that one is told.
+fn hand_over(mutex: PCWSTR, class: PCWSTR, message: u32, link: Option<&str>) -> bool {
+    // SAFETY: the names live longer than the call; the mutex is kept until the process ends.
     unsafe {
         let Ok(mutex) = CreateMutexW(None, false, mutex) else { return false };
         for _ in 0..100 {
@@ -629,6 +653,12 @@ fn title(chat: Option<(String, i32)>, user: &str, unread: u32) -> String {
     format!("{own}{name}{middle}{all}")
 }
 
+/// What this copy is called among the programs that Windows starts, and in
+/// «Send to». One with a folder of its own leaves the entries of the usual one alone.
+fn entry(mark: &str) -> HSTRING {
+    HSTRING::from(format!("Rustgram{mark}"))
+}
+
 fn command() -> Option<String> {
     Some(format!("\"{}\" {}{BY_WINDOWS}", std::env::current_exe().ok()?.display(), home::words()))
 }
@@ -639,7 +669,7 @@ fn read(key: PCWSTR) -> Option<String> {
     // SAFETY: the size is that of the buffer.
     let result = unsafe {
         let to = text.as_mut_ptr().cast();
-        RegGetValueW(HKEY_CURRENT_USER, key, NAME, RRF_RT_REG_SZ, None, Some(to), Some(&mut size))
+        RegGetValueW(HKEY_CURRENT_USER, key, &entry(&home::mark()), RRF_RT_REG_SZ, None, Some(to), Some(&mut size))
     };
     let length = text.iter().position(|c| *c == 0)?;
     (result == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..length]))
@@ -650,7 +680,7 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
     let size = size_of_val(&wide[..]) as u32;
     // SAFETY: the size is that of the text with its zero.
     unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, key, NAME, REG_SZ.0, Some(wide.as_ptr().cast()), size)
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, &entry(&home::mark()), REG_SZ.0, Some(wide.as_ptr().cast()), size)
     }
     .ok()
 }
@@ -658,7 +688,8 @@ fn write(key: PCWSTR, value: &str) -> windows::core::Result<()> {
 /// The entry of the program in «Send to» of Explorer
 fn send_to_place() -> Option<std::path::PathBuf> {
     let own = std::env::var_os("APPDATA")?;
-    Some(std::path::Path::new(&own).join(r"Microsoft\Windows\SendTo\Rustgram.lnk"))
+    let name = format!("{}.lnk", entry(&home::mark()));
+    Some(std::path::Path::new(&own).join(r"Microsoft\Windows\SendTo").join(name))
 }
 
 /// psSendToMenu: makes that entry or takes it away.
@@ -685,7 +716,7 @@ fn starts_with_windows() -> bool {
     let found = unsafe {
         let to = switched.as_mut_ptr().cast();
         let key = HKEY_CURRENT_USER;
-        RegGetValueW(key, APPROVED, NAME, RRF_RT_REG_BINARY, None, Some(to), Some(&mut size))
+        RegGetValueW(key, APPROVED, &entry(&home::mark()), RRF_RT_REG_BINARY, None, Some(to), Some(&mut size))
     };
     // An odd number means that the Task Manager has switched it off.
     let off = found == ERROR_SUCCESS && switched[0] % 2 == 1;
@@ -695,15 +726,15 @@ fn starts_with_windows() -> bool {
 fn start_with_windows(on: bool) -> windows::core::Result<()> {
     if on {
         write(RUN, &command().unwrap_or_default())?;
-        // SAFETY: the names are static; there may be nothing to delete.
-        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, NAME) };
+        // SAFETY: the names live longer than the call; there may be nothing to delete.
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, &entry(&home::mark())) };
         return Ok(());
     }
     if read(RUN).is_none() {
         return Ok(());
     }
-    // SAFETY: the names are static.
-    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }.ok()
+    // SAFETY: as above.
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, &entry(&home::mark())) }.ok()
 }
 
 /// Errors have no terminal to go to, so they are kept in a file.
@@ -1182,6 +1213,44 @@ mod tests {
         assert!(!give(window, "https://example.com"));
         // SAFETY: the test has made this window itself.
         unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn one_folder_is_opened_by_one_copy() {
+        let root = std::path::Path::new(r"Q:\made up\build");
+        let of = |root, told| folder_names(root, told).map(|name| name.to_string());
+        let (usual, other) = (of(root, false), of(std::path::Path::new(r"q:\Made Up\BUILD\"), true));
+        // Both take the same mutex, and each looks for the window of the other.
+        assert_eq!(usual[0], other[0]);
+        assert_eq!((&*other[1], &*usual[1]), ("RustgramTray", &*format!("RustgramTray{}", home::mark_of(root))));
+        assert_ne!(usual[0], of(std::path::Path::new(r"Q:\made up\build 2"), false)[0]);
+        // The usual copy is found by its old names.
+        // SAFETY: both are static.
+        assert_eq!(unsafe { (names().0.to_string().unwrap(), names().1.to_string().unwrap()) }, ("Local\\Rustgram".into(), "RustgramTray".into()));
+        assert_eq!((entry("").to_string(), entry("-1a").to_string()), ("Rustgram".to_string(), "Rustgram-1a".to_string()));
+    }
+
+    /// A mutex and a window of this test, and the other copies are its threads.
+    #[test]
+    fn the_second_copy_wakes_the_first_one() {
+        let class = w!("RustgramTray-test-2");
+        let comes = |message| {
+            // SAFETY: the names are static.
+            let other = move || hand_over(w!("Local\\Rustgram-test-2"), w!("RustgramTray-test-2"), message, None);
+            std::thread::spawn(other).join().unwrap()
+        };
+        // Its thread is over, and so is its right to the mutex.
+        assert!(!comes(OPEN));
+        assert!(!hand_over(w!("Local\\Rustgram-test-2"), class, OPEN, None));
+        // SAFETY: the class and the window belong to this thread.
+        let window = unsafe {
+            let module = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: module, lpszClassName: class, ..Default::default() });
+            CreateWindowExW(WINDOW_EX_STYLE(0), class, NAME, WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(module), None)
+        };
+        assert!(comes(OPEN));
+        // SAFETY: the test has made this window itself.
+        unsafe { DestroyWindow(window.unwrap()) }.unwrap();
     }
 
     #[test]

@@ -3,11 +3,19 @@
 //! Without the word nothing here has a say: the folder, and all the names that
 //! copies find each other by, stay what they have always been.
 
-use crate::{app::outside, telegram::td};
+use crate::{
+    app::{hidden, outside},
+    kit::lang::say,
+    telegram::td,
+};
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    fs, io,
+    path::{Component, Path, PathBuf},
     sync::LazyLock,
+};
+use windows::{
+    Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW},
+    core::{HSTRING, w},
 };
 
 pub const FOLDER: &str = "-workdir";
@@ -19,7 +27,9 @@ fn chosen(words: impl Iterator<Item = String>, here: &Path, usual: &Path) -> Opt
     if word.trim().is_empty() || word.starts_with('-') {
         return None;
     }
-    let dir: PathBuf = std::path::absolute(here.join(word)).ok()?.components().collect();
+    let dir = here.join(word);
+    // What Windows does not understand stays as it is, for `made` to refuse.
+    let dir: PathBuf = std::path::absolute(&dir).unwrap_or(dir).components().collect();
     (alike(&dir) != alike(usual)).then_some(dir)
 }
 
@@ -35,14 +45,34 @@ pub fn told() -> Option<&'static Path> {
         if outside::is_demo() {
             return None;
         }
-        let dir = chosen(outside::words(), &std::env::current_dir().unwrap_or_default(), &td::usual())?;
-        if let Err(error) = fs::create_dir_all(&dir) {
-            // The usual accounts are not what was asked for, so it stays at that.
-            eprintln!("{}: {error}", dir.display());
-        }
-        Some(dir)
+        chosen(outside::words(), &std::env::current_dir().unwrap_or_default(), &td::usual())
     });
     TOLD.as_deref()
+}
+
+/// Makes the folder if it is not there yet. No name in Windows has these signs.
+/// A quote is among them when the path ended with a backslash before it: then
+/// Windows takes the words behind it for the rest of the path.
+fn made(dir: &Path) -> io::Result<()> {
+    let bad = |c: char| c.is_control() || r#"<>:"/|?*"#.contains(c);
+    if dir.components().any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(bad))) {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    }
+    fs::create_dir_all(dir)
+}
+
+/// Before anything is read or written: the folder that the launch has named is
+/// there, or the program ends. The usual accounts are not what was asked for.
+pub fn ready() {
+    let Some(dir) = told() else { return };
+    let Err(error) = made(dir) else { return };
+    let words = say("own_workdir_failed", &[("folder", &dir.display()), ("error", &error)]);
+    eprintln!("{words}");
+    if !hidden::on() {
+        // SAFETY: a plain box, and its words live until it is closed.
+        unsafe { MessageBoxW(None, &HSTRING::from(words), w!("Rustgram"), MB_ICONERROR | MB_SETFOREGROUND) };
+    }
+    std::process::exit(2);
 }
 
 /// What tells the names of this copy from those of the usual one:
@@ -51,7 +81,7 @@ pub fn mark() -> String {
     told().map(mark_of).unwrap_or_default()
 }
 
-fn mark_of(dir: &Path) -> String {
+pub fn mark_of(dir: &Path) -> String {
     let step = |sum: u64, byte: u8| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
     format!("-{:016x}", alike(dir).bytes().fold(0xcbf2_9ce4_8422_2325, step))
 }
@@ -106,6 +136,27 @@ mod tests {
         ] {
             assert_eq!(of(words), Some(dir.into()), "{words:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_is_refused() {
+        let own = std::env::temp_dir().join(format!("rustgram-workdir-{}", std::process::id()));
+        // `"…\new\" --quit` comes as one word. Not even the folders above are made.
+        for bad in ["new\\a b\" --quit", "new\\a?", "new\\a*b", "new\\a:b", "new\\a|b"] {
+            assert_eq!(made(&own.join(bad)).unwrap_err().kind(), io::ErrorKind::InvalidFilename, "{bad}");
+        }
+        assert!(!own.exists());
+        // To name a folder does not make it yet.
+        assert_eq!(chosen(["-workdir".into(), own.display().to_string()].into_iter(), Path::new(r"Q:\"), Path::new(r"Q:\")), Some(own.clone()));
+        assert!(!own.exists());
+        let deep = own.join("a b").join("Папка");
+        made(&deep).unwrap();
+        made(&deep).unwrap();
+        assert!(deep.is_dir());
+        // A file has the name.
+        fs::write(own.join("file"), "").unwrap();
+        assert!(made(&own.join("file")).is_err() && made(&own.join("file").join("in it")).is_err());
+        fs::remove_dir_all(&own).unwrap();
     }
 
     #[test]
