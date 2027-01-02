@@ -82,7 +82,7 @@ impl Ad {
         // ponytail: a click leads to what the ad is about; Telegram Desktop
         // opens the film with its sound first.
         if let (Some(media), MessageContent::MessageVideo(m)) = (&mut media, &ad.content) {
-            media.motion = Some(m.video.video.id).filter(|_| is_light(&m.video.video));
+            media.motion = is_light(&m.video.video).then_some(m.video.video.id);
         }
         let photo = ad.sponsor.photo.as_ref().and_then(of_photo).map(|(media, _)| media.file);
         let files = media.iter().flat_map(|media| [Some(media.file), media.motion]).chain([photo]).flatten().collect();

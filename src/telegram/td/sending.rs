@@ -145,6 +145,8 @@ impl Rustgram {
     }
 
     /// The same from the field, where an offer may wait for what is sent.
+    /// PLACE OF PAYMENT: the sum stands over the field, and is paid once the
+    /// offer is accepted.
     fn post_offered(
         &mut self,
         chat: i64,

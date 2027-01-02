@@ -83,6 +83,8 @@ impl Rustgram {
             chat.messages.push(message.clone());
             chat.last = Some(message);
         }
+        // One of these chats may be open already.
+        self.rebuild();
     }
 
     /// The offer of the field goes with a message that is made up.

@@ -512,6 +512,7 @@ impl Rustgram {
                     }),
                 }),
             };
+            // PLACE OF PAYMENT: as with `add_offer` below
             let sent = functions::send_message(chat, topic, Some(reply), Some(options), content, client).await;
             let Err(error) = sent else { return };
             let _ = this.update(cx, |this, cx| {

@@ -763,7 +763,7 @@ pub fn convert(m: &types::Message, chats: &[Chat], people: &HashMap<i64, Person>
         }
         if let Some((text, target)) = crate::suggest::said(m, chats, people) {
             (message.text, message.service) = (text.replace("**", ""), Some(target));
-            message.decided = Some(text).filter(|_| crate::suggest::is_decision(&m.content));
+            message.decided = crate::suggest::is_decision(&m.content).then_some(text);
             message.entities.clear();
         }
         message.sold = (m.is_paid_star_suggested_post || m.is_paid_ton_suggested_post).then_some(m.is_paid_ton_suggested_post);
