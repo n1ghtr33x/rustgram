@@ -312,8 +312,8 @@ pub struct Rustgram {
     /// Bots whose mini apps the user has allowed since the start
     pub trusted_bots: std::collections::HashSet<i64>,
     pub bots: crate::bots::Bots,
-    /// What is paid when the card is known
-    pub bill: Option<u64>,
+    /// What is paid when the card is known, and the page that asks for the card
+    pub bill: Option<(u64, u64)>,
     pub stars: crate::stars::State,
     pub gifts: crate::gifts::State,
     pub premium: crate::premium::State,

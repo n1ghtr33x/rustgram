@@ -13,7 +13,7 @@ use crate::{
     },
     messages::reactions::pixels,
     settings::account::explain,
-    stars::sheet::{Bill, Page, Verdict, WIDE, cross, title, verdict},
+    stars::sheet::{Bill, Page, Paying, Verdict, WIDE, cross, title, verdict},
     telegram::model,
     ui::{Rustgram, avatar, key_stop},
 };
@@ -417,6 +417,11 @@ impl Rustgram {
             };
             return self.boost_ended(serial, &boosts, end, cx);
         };
+        // In another window too, and for another chat: which boosts are free is
+        // known only when the last press is answered.
+        let Some(paying) = Paying::of(client, "boost".into()) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
         let give = async move {
             let found = match slots(client).await {
                 Ok(found) => found,
@@ -445,6 +450,7 @@ impl Rustgram {
         // The button waits for the new state too: one more press before that
         // would give one more boost.
         let request = async move {
+            let _paying = paying;
             let end = give.await;
             let now = if end.sent() { Some(status_of(chat, client).await) } else { None };
             (end, now)

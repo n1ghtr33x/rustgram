@@ -411,6 +411,16 @@ impl Checkout {
         giveaway(&self.invoice).map(|(chat, ..)| (self.draft, chat))
     }
 
+    /// Who gets what is paid for, unless the user does
+    fn friend(&self) -> Option<i64> {
+        let InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }) = &self.invoice else { return None };
+        match purpose {
+            TelegramPaymentPurpose::GiftedStars(gift) => Some(gift.user_id),
+            TelegramPaymentPurpose::PremiumGift(gift) => Some(gift.user_id),
+            _ => None,
+        }
+    }
+
     /// The field that gets the focus with the step
     pub fn first_field(&self) -> Option<Entity<TextInput>> {
         match &self.step {
@@ -786,8 +796,8 @@ impl Rustgram {
             Way::Own(taker) => self.ask_card(serial, &taker, window, cx),
             Way::Site { url, .. } => {
                 self.checkout_step(serial, Step::Bill, window, cx);
-                self.bill = Some(serial);
                 self.show_page(Kind::Card, t("own_payment").into(), webview::Page::Url(url), None, 0, window, cx);
+                self.bill = Some((serial, self.bots.serial));
             }
         }
     }
@@ -1005,9 +1015,12 @@ impl Rustgram {
         if password.is_empty() {
             return self.star_tell(serial, sheet::password_words("PASSWORD_EMPTY"), cx);
         }
+        let Some(paying) = sheet::Paying::begin(client, &check.invoice) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
         let request = functions::create_temporary_password(password, PASSWORD, client);
         self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
-            Ok(_) => this.send_credentials(serial, check, window, cx),
+            Ok(_) => this.send_credentials(serial, check, paying, window, cx),
             Err(error) => this.star_tell(serial, sheet::password_words(&error.message), cx),
         });
     }
@@ -1021,8 +1034,13 @@ impl Rustgram {
             }
             return self.payment_done(serial, &check, window, cx);
         };
+        // Held from the press on. The same may be paid for in another window
+        // while the password is asked about, and this would pay once more.
+        let Some(paying) = sheet::Paying::begin(client, &check.invoice) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
         if !kept {
-            return self.send_credentials(serial, check, window, cx);
+            return self.send_credentials(serial, check, paying, window, cx);
         }
         let request = functions::get_temporary_password_state(client);
         self.star_wait(serial, request, window, cx, move |this, answer, window, cx| match answer {
@@ -1030,7 +1048,7 @@ impl Rustgram {
             Ok(enums::TemporaryPasswordState::TemporaryPasswordState(state))
                 if state.has_password && state.valid_for > 60 =>
             {
-                this.send_credentials(serial, check, window, cx)
+                this.send_credentials(serial, check, paying, window, cx)
             }
             _ => this.ask_pay_password(serial, window, cx),
         });
@@ -1042,7 +1060,14 @@ impl Rustgram {
     }
 
     /// The payment itself, after the press of a button with the sum on it
-    fn send_credentials(&mut self, serial: u64, check: Checkout, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_credentials(
+        &mut self,
+        serial: u64,
+        check: Checkout,
+        paying: sheet::Paying,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client() else { return };
         // The box may have been closed while the password was checked.
         if self.checkout(serial).is_none() {
@@ -1059,9 +1084,6 @@ impl Rustgram {
             _ => return,
         };
         let ship = check.ship().map(|option| option.id.clone()).unwrap_or_default();
-        let Some(paying) = sheet::Paying::begin(client, &check.invoice) else {
-            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
-        };
         self.giveaway_sent(&check, cx);
         let (invoice, form, tip) = (check.invoice.clone(), check.form, check.tip);
         let info = check.info_id.clone().unwrap_or_default();
@@ -1124,7 +1146,7 @@ impl Rustgram {
             InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
                 self.premium_given(check, window, cx)
             }
-            InputInvoice::Telegram(_) => self.star_packed(window, cx),
+            InputInvoice::Telegram(_) => self.star_packed(check.draft, window, cx),
             _ => {}
         }
         self.giveaway_answered(check, Ended::Paid, window, cx);
@@ -1132,8 +1154,11 @@ impl Rustgram {
 
     /// The provider's page has taken a card. Nothing is paid yet.
     pub fn on_card(&mut self, title: String, data: String, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.slot(Kind::Card).as_ref().map(|web| web.serial);
         self.close_web(Kind::Card, cx);
-        let Some(serial) = self.bill.take() else { return };
+        // The page of another bill may be open still while that of this one comes.
+        let Some((serial, _)) = self.bill.filter(|(_, from)| page == Some(*from)) else { return };
+        self.bill = None;
         let title = if title.is_empty() { t("own_the_card_is_added").into() } else { title };
         // Whoever has closed the box meanwhile does not want to pay.
         let Some(check) = self.checkout(serial) else { return };
@@ -1316,6 +1341,10 @@ impl Rustgram {
         let mut body = div().child(div().flex().gap(px(14.)).children(photo).child(words)).child(div().h(px(8.)));
         if !check.other.is_empty() {
             body = body.child(div().py(px(4.)).text_color(c("attentionButtonFg")).child(check.other.clone()));
+        }
+        if let Some(friend) = check.friend() {
+            let name = self.chat_name(friend);
+            body = body.child(row("pay-friend", None, t("lng_credits_box_history_entry_peer"), name).cursor_default());
         }
         if let Some((date, _)) = &check.paid {
             let date = model::exact(*date);
@@ -1644,7 +1673,13 @@ mod tests {
         assert!(other.contains("299 ₽") && other.contains("199 ₽"), "{other}");
         assert!(!bill(29900, "EUR", 7).other.is_empty());
         // Nothing else is a giveaway, but it knows its box too.
-        assert_eq!(form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7).draft, 7);
+        let mut other = form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7);
+        assert!(other.draft == 7 && other.friend().is_none());
+        // Who gets a gift is said before it is paid for.
+        let (currency, amount) = ("USD".into(), 199);
+        let gift = types::TelegramPaymentPurposeGiftedStars { user_id: 5, currency, amount, star_count: 100 };
+        other.invoice = InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::GiftedStars(gift) });
+        assert_eq!(other.friend(), Some(5));
         assert_eq!(form(page("https://pay.example/"), &[100], false).ok().unwrap().asked_by(7).giveaway(), None);
     }
 
