@@ -310,6 +310,7 @@ pub fn any_media(content: &MessageContent) -> Option<(Media, Vec<&types::File>)>
             Some((media, files))
         }
         MessageContent::MessageGiftedTon(m) => gift_media(m.sticker.as_ref()),
+        MessageContent::MessageUpgradedGiftPurchaseOffer(m) => gift_media(Some(&m.gift.model.sticker)),
         MessageContent::MessageGiftedPremium(m) => gift_media(m.sticker.as_ref()),
         MessageContent::MessageGiftedStars(m) => gift_media(m.sticker.as_ref()),
         MessageContent::MessagePremiumGiftCode(m) => gift_media(m.sticker.as_ref()),

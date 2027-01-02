@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     /// Settings and events of mini apps that begin like the names of icons
-    const OTHER: [&str; 12] = [
+    const OTHER: [&str; 13] = [
         "chat_background",
         "chat_folder_chosen_chat_count_max",
         "chat_types",
@@ -91,6 +91,7 @@ mod tests {
         "emoji_status_set",
         "pinned_archived_chat_count_max",
         "pinned_chat_count_max",
+        "pinned_gift_count_max",
         "settings_button_pressed",
     ];
     /// What is given the name of an icon among other things
