@@ -781,7 +781,7 @@ impl Job {
                 link: None,
                 name: &person.name,
                 second: "",
-                details: &[person.phone.clone()],
+                details: std::slice::from_ref(&person.phone),
                 info: "",
             };
             let first = if person.first.is_empty() { &person.name } else { &person.first };

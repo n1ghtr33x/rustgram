@@ -309,10 +309,10 @@ impl Rustgram {
                     let everyone = people.clone();
                     (chat.id, add_people(chat.id, people, 0, client).await.unwrap_or(everyone))
                 };
-                if let Some(photo) = photo {
-                    if let Err(error) = functions::set_chat_photo(id, Some(photo.input()), client).await {
-                        eprintln!("TDLib: {} {}", error.code, error.message);
-                    }
+                if let Some(photo) = photo
+                    && let Err(error) = functions::set_chat_photo(id, Some(photo.input()), client).await
+                {
+                    eprintln!("TDLib: {} {}", error.code, error.message);
                 }
                 Ok::<_, types::Error>((id, failed))
             };

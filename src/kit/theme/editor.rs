@@ -277,7 +277,7 @@ impl Rustgram {
         let high = crate::ui::list_room(0., f32::MAX) > 580.;
         let photo = div().flex().justify_center().child(self.face_look(shown.clone(), 76., scale));
         let border = || div().h(px(1.)).my(px(10.)).bg(c("shadowFg"));
-        Some(div().children(high.then(|| photo)).child(border()).child(line).child(border()))
+        Some(div().children(high.then_some(photo)).child(border()).child(line).child(border()))
     }
 
     /// The colour has changed: the inputs at `others` say what it is now.
