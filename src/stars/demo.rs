@@ -200,6 +200,10 @@ pub fn bill(this: &Rustgram, invoice: InputInvoice, _: &mut Context<Rustgram>) -
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::JoinChat(_) }) => {
             crate::bots::pay::join_page(invoice.clone(), 0, "Закрытый канал", 250, 30 * DAY as i32)
         }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(_) }) => {
+            let (title, about) = (t("lng_premium_summary_title"), t("lng_premium_summary_user_about"));
+            Page::Invoice(Box::new(demo_checkout(invoice, title, about, (0, "Telegram".into()))))
+        }
         InputInvoice::Telegram(_) => {
             let check = demo_checkout(invoice, "Звёзды Telegram", "Пополнение баланса", (0, "Telegram".into()));
             Page::Invoice(Box::new(check))

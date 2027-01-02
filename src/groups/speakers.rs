@@ -159,7 +159,7 @@ impl Rustgram {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if premium {
                             let link = t("lng_send_as_premium_required_link");
-                            return this.notify_user(tf("lng_send_as_premium_required", &[("link", link)]), cx);
+                            return this.premium_needed("", tf("lng_send_as_premium_required", &[("link", link)]), cx);
                         }
                         this.close_dialog(window, cx);
                         this.set_speaker(chat, id, cx);

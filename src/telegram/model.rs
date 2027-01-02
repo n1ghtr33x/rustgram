@@ -225,8 +225,8 @@ pub enum ButtonLook {
 pub enum Press {
     /// Like `Callback`, but the password has to be entered
     Secret(String),
-    /// Asks whether the user takes part in a giveaway
-    Giveaway,
+    /// Shows what this gift code gives
+    Code(String),
     Url(String),
     /// Opens a site and may sign the user in there.
     Login { url: String, button: i64 },
@@ -367,6 +367,8 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     pub poll: Option<Poll>,
     pub tasks: Option<crate::messages::tasks::Tasks>,
+    /// A giveaway, or how one has ended
+    pub raffle: Option<Box<crate::premium::giveaway::Raffle>>,
     /// The chat and number of a story that was passed on
     pub story: Option<(i64, i32)>,
     /// The number of comments, if a post can have them
@@ -442,6 +444,9 @@ impl Message {
         }
         if let Some(tasks) = &self.tasks {
             return format!("☑ {}", tasks.title).replace('\n', " ");
+        }
+        if let Some(raffle) = &self.raffle {
+            return raffle.title();
         }
         // The picture of a gift has no name.
         let label = self.media.as_ref().map(|media| media.label.as_str());
@@ -588,6 +593,8 @@ pub struct Chat {
     pub erase: (bool, bool),
     /// Whether its messages may not be passed on or copied
     pub protected: bool,
+    /// Whether the bar that translates all of it is wanted there
+    pub translatable: bool,
     /// Outgoing messages up to this id have been read.
     pub read_outbox: i64,
     /// Incoming ones up to this id have been read.
@@ -673,6 +680,7 @@ impl Chat {
             draft: None,
             erase: (true, true),
             protected: false,
+            translatable: false,
             read_outbox: 0,
             read_inbox: 0,
             mentions: 0,

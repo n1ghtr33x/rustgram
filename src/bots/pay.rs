@@ -1390,6 +1390,9 @@ pub fn demo_checkout(invoice: InputInvoice, title: &str, about: &str, seller: (i
         InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::GiftedStars(pack) }) => {
             (pack.currency.clone(), pack.amount)
         }
+        InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) }) => {
+            (gift.currency.clone(), gift.amount)
+        }
         _ => ("RUB".into(), 249_000),
     };
     let bill = types::Invoice {

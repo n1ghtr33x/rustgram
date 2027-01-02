@@ -17,6 +17,7 @@ use crate::{
         Reply, fit,
     },
     media::playback::{self, CIRCLE},
+    premium::giveaway,
     messages::rich::{self, Look},
     kit::theme::{c, peer_name},
 };
@@ -51,6 +52,8 @@ pub struct RowMore {
     pub counts: crate::messages::polls::Counts,
     /// The topics of the messages, where they are named at each of them
     pub topics: HashMap<i64, crate::chats::forum::Topic>,
+    /// What the giveaways among them say of chats and countries
+    pub raffles: HashMap<i64, [String; 2]>,
 }
 
 impl RowMore {
@@ -276,6 +279,7 @@ pub fn service_row(message: &Message, context: &RowContext, window: &mut Window)
                     true => el.child(emoji::text(&message.text)),
                     false => el.child(service_words(message, context)),
                 })
+                .children(crate::premium::code::open_button(message, context))
                 .when(target != 0 && context.chosen.is_none(), |el| {
                     el.cursor_pointer().on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -645,6 +649,9 @@ pub fn bubble(
     if message.poll.is_some() || message.tasks.is_some() {
         text_width = text_width.max(max.min(340.));
     }
+    if message.raffle.is_some() {
+        text_width = text_width.max(max.min(giveaway::ROOM));
+    }
     if message.comments.is_some() {
         text_width = text_width.max(max.min(240.));
     }
@@ -729,9 +736,11 @@ pub fn bubble(
     });
     let bar = message.comments.map(|count| {
         let faces = more.repliers(message, album);
-        interact::comments_bar(message, count, &faces, (accent, bg), context).mx(px(-11.)).mb(px(-8.))
+        interact::comments_bar(message, count, &faces, (accent, bg), context)
     });
-    let lift = if bar.is_some() { COMMENTS } else { 0. };
+    let about = message.raffle.as_ref().map(|_| giveaway::view_button(message, accent, context));
+    let lift = if bar.is_some() { COMMENTS } else { 0. } + if about.is_some() { giveaway::BUTTON } else { 0. };
+    let bar = (lift > 0.).then(|| div().mx(px(-11.)).mb(px(-8.)).children(about).children(bar));
     if let Some(name) = name {
         let color = if chosen { accent } else { peer_name(message.sender_id) };
         let name = div()
@@ -842,6 +851,11 @@ pub fn bubble(
     }
     if let Some(tasks) = &message.tasks {
         bubble = bubble.child(crate::messages::tasks::view(message, tasks, accent, date_fg, context));
+    }
+    if let Some(raffle) = &message.raffle {
+        let plate = c(if out { "msgFileOutBg" } else { "msgFileInBg" });
+        let words = more.raffles.get(&message.id);
+        bubble = bubble.child(giveaway::view(message, raffle, words, &more.faces, (accent, bg, plate), context));
     }
     let look = Look {
         text: fg,

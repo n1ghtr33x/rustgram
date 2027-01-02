@@ -411,9 +411,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_chats#few" = "chats";
 "own_word_chats#many" = "chats";
 "own_word_chats#other" = "chats";
-"own_too_many_folders_with" = "Too many folders with links";
-"own_this_folder_already_has" = "This folder already has too many links";
-"own_there_are_too_many" = "There are too many chats in the folder";
 "own_the_link_no_longer" = "The link no longer works";
 "own_it_did_not_work" = "It did not work: {message}";
 "own_by_the_link_anyone" = "By the link anyone will see the chats of the folder and will be able to join all of them at once. Private chats are not included in the link.";
@@ -874,16 +871,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_word_gifts#other" = "gifts";
 "own_add_contact" = "ADD CONTACT";
 "own_the_chat_is_still" = "The chat is still loading, try again in a second";
-"own_you_are_participating" = "You are participating.";
-"own_you_are_not_participating" = "You are not participating yet: join all channels of the giveaway.";
-"own_you_are_not_participating_the" = "You are not participating: the giveaway is only for new subscribers, and you joined earlier.";
-"own_you_are_not_participating_admins" = "You are not participating: admins of the channels can't win.";
-"own_you_are_not_participating_the_giveaway" = "You are not participating: the giveaway is not for your country.";
-"own_no_more_entries_the" = " No more entries, the results are being counted.";
-"own_the_giveaway_was_canceled" = "The giveaway was canceled, the money was returned to its organizer.";
-"own_you_have_won_the" = "You have won! The prize will come to the chat with Telegram.";
-"own_you_have_not_won" = "You have not won.";
-"own_the_giveaway_ended" = "The giveaway ended {when}. {own}";
 "own_could_not_find_out_about" = "Could not find out about the giveaway";
 "own_online" = "{status}, {online} online";
 "own_could_not_hide_it" = "Could not hide it";
@@ -1198,7 +1185,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_telegram_premium_for" = "{value} Telegram Premium for {value2}";
 "own_gave" = "gave";
 "own_gave_2" = "gave";
-"own_a_code_for_telegram" = "A code for Telegram Premium: {value}";
 "own_a_gift_for" = "{value} a gift for {value2}";
 "own_sent" = "sent";
 "own_sent_2" = "sent";
@@ -1221,11 +1207,8 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_suggested_a_profile_photo_2" = "suggested a profile photo";
 "own_suggested_a_birthday" = "suggested a birthday";
 "own_suggested_a_birthday_2" = "suggested a birthday";
-"own_telegram_premium_for_2" = "Telegram Premium for {value}";
 "own_a_dice_with_a" = "🎲 A dice with a stake";
 "own_a_paid_post" = "⭐ A paid post, {value}\n{text}";
-"own_a_giveawayprize_results" = "🎁 A giveaway\nPrize: {value}\n{count} {people}\nResults: {end}";
-"own_results_of_the_giveawayprize" = "🏆 Results of the giveaway\nPrize: {value}\n{count} {people}";
 "own_sticker" = "{emoji} Sticker";
 "own_edited_2" = "edited {time}";
 "own_mb" = "{value} / {value2} MB";
@@ -1268,7 +1251,6 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_the_data_from_was" = "The data from \"{button_text}\" was sent to the bot";
 "own_this_message_is_not_supported" = "This message is not supported yet";
 "own_pay_2" = "Pay {price}";
-"own_am_i_participating" = "Am I participating?";
 "own_could_not_read_config" = "Could not read config.toml: {e}";
 "own_in_config_toml_api" = "In config.toml api_id has to be a number";
 "own_in_config_toml_api_hash" = "In config.toml api_hash has to have 32 characters 0-9 and a-f";
@@ -1468,3 +1450,7 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_without_the_code_nobody" = "These chats are encrypted, and without the code nobody can open them. You can delete them from this computer, with all files that Telegram has downloaded, and sign in again. Secret chats will be gone, the others are still in Telegram. End the old sessions on another device: Settings > Devices.";
 "own_star_price_off" = "The price is off: only photos and videos can be sold, and a GIF only alone";
 "own_star_not_sold" = "Not sent: only photos and videos can be sold, and a GIF only alone";
+"own_premium_no_way" = "Telegram has not told how to subscribe. Try again later.";
+"own_premium_subscribe" = "Subscribe";
+"own_premium_goes_on" = "Your subscription goes on until the end of the year, and then renews itself. This is an example.";
+"own_premium_unknown" = "Telegram did not answer, so it is not known whether this went through. Look at how things stand before you press again.";

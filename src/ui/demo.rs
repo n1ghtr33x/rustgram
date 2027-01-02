@@ -110,6 +110,8 @@ impl Rustgram {
         self.add_demo_letters();
         self.make_up_effects();
         crate::people::tints::make_up(3);
+        // `--free` is somebody without Premium.
+        self.premium.free = std::env::args().any(|arg| arg == "--free");
         // `--share` shows where a text from a link goes.
         if std::env::args().any(|arg| arg == "--share") {
             let text = "Посмотри, какая статья\nhttps://blog.rust-lang.org".to_string();
@@ -316,6 +318,7 @@ impl Rustgram {
         self.add_demo_tabs();
         self.add_demo_posts();
         self.add_demo_shared();
+        self.premium_demo();
     }
 
     /// A chat with words, a photo and a hidden photo that are pinned:

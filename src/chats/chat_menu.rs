@@ -109,6 +109,15 @@ impl Rustgram {
                 },
             )));
         }
+        if self.translate_hidden(chat) {
+            let words = t("lng_context_translate");
+            items.push(menu_item("chat-translate", "menu_translate", words, scale).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.chat_menu = None;
+                    this.translate_offer(id, true, cx)
+                }),
+            ));
+        }
         let mut add = |key, icon, label, act: fn(&mut Self, i64, &mut Context<Self>)| {
             items.push(menu_item(key, icon, label, scale).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -275,10 +284,16 @@ impl Rustgram {
         }
         // Small groups have no levels.
         if !private && chat.joined && (self.td.is_none() || id < crate::telegram::td::CHANNELS) {
-            let words = t("lng_boosts_title");
+            let words = if chat.kind == ChatKind::Channel { t("lng_boost_channel_button") } else { t("lng_boost_group_button") };
             items.push(menu_item("chat-boost", "menu_boosts", words, scale).on_click(
                 cx.listener(move |this, _, window, cx| this.ask_boosts(id, window, cx)),
             ));
+            if chat.manages {
+                let words = t("lng_boosts_title");
+                items.push(menu_item("chat-boosters", "menu_stats", words, scale).on_click(
+                    cx.listener(move |this, _, window, cx| this.boost_overview(id, window, cx)),
+                ));
+            }
         }
         if person.is_some_and(|person| person.contact && !person.bot) {
             let user = chat.peer;
@@ -428,6 +443,10 @@ impl Rustgram {
             };
             self.attempt(failed, cx, request);
             return;
+        }
+        let kind = crate::premium::limits::Kind::pins(folder);
+        if pinned && !self.premium_room(kind, self.pinned_here().len()) {
+            return self.premium_limit(kind, cx);
         }
         let top = self.chats.iter().filter_map(|chat| Some(chat.lists.get(&folder)?.0)).max();
         if let Some(chat) = self.chat_mut(id) {

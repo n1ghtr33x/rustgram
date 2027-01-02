@@ -163,6 +163,9 @@ impl Rustgram {
                     self.attaching.limits[usize::from(u.name.contains("caption"))] = v.value as usize;
                 }
             }
+            Update::Option(u) if u.name == "is_premium_available" || u.name.ends_with("_max") => {
+                self.premium.note_option(u.name, &u.value)
+            }
             Update::Supergroup(u) => {
                 let group = u.supergroup;
                 let id = requests::supergroup(group.id);
@@ -353,6 +356,7 @@ impl Rustgram {
                 }
                 self.on_draft(u.chat_id, 0, u.draft_message.as_ref().and_then(Draft::read), cx);
             }
+            Update::ChatIsTranslatable(u) => self.on_translatable(u.chat_id, u.is_translatable, cx),
             Update::ChatHasProtectedContent(u) => self.on_protected(u.chat_id, u.has_protected_content, cx),
             Update::ChatIsMarkedAsUnread(u) => {
                 if let Some(chat) = self.chat_mut(u.chat_id) {
@@ -742,6 +746,7 @@ impl Rustgram {
         chat.draft = raw.draft_message.as_ref().and_then(Draft::read);
         chat.erase = (raw.can_be_deleted_only_for_self, raw.can_be_deleted_for_all_users);
         chat.protected = raw.has_protected_content;
+        chat.translatable = raw.is_translatable;
         chat.last = raw.last_message.as_ref().map(|m| convert(m, &self.chats, &self.people));
         if let Some(last) = &chat.last {
             self.want_message_emoji(last, cx);

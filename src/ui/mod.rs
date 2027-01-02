@@ -312,6 +312,8 @@ pub struct Rustgram {
     /// What is paid when the card is known
     pub bill: Option<u64>,
     pub stars: crate::stars::State,
+    pub premium: crate::premium::State,
+    pub talks: crate::messages::translate_chat::State,
     /// What a link asked to start a bot with
     pub start_param: Option<(i64, String)>,
     pub stories: Vec<Stories>,
@@ -622,6 +624,8 @@ impl Rustgram {
             bots: Default::default(),
             bill: None,
             stars: Default::default(),
+            premium: Default::default(),
+            talks: Default::default(),
             start_param: None,
             stories: Vec::new(),
             story: None,
@@ -823,7 +827,7 @@ impl Rustgram {
                 next += count;
                 let mut album = Vec::new();
                 if count > 1 {
-                    album = messages[i..next].iter().map(|m| (*m).clone()).collect();
+                    album = messages[i..next].iter().map(|m| self.translated_message(chat, m)).collect();
                 }
                 if before.is_none_or(|b| model::day(b.date) != model::day(message.date)) {
                     rows.push(Row::Day(model::day_label(message.date)));
@@ -844,7 +848,7 @@ impl Rustgram {
                         .and_then(|person| self.files.get(&person.photo))
                         .cloned(),
                     message: match album.is_empty() {
-                        true => message.clone(),
+                        true => self.translated_message(chat, message),
                         false => crate::media::album::speaker(&album),
                     },
                     album,

@@ -457,6 +457,11 @@ impl Rustgram {
             let Err(error) = done else { return };
             let _ = this.update(cx, |this, cx| {
                 this.stars.ads.insert(chat, !on);
+                // Nothing opens over another box.
+                if error.message == "BOOSTS_REQUIRED" && this.dialog.is_none() {
+                    let need = crate::premium::boost::Need::Ads;
+                    return this.star_with_window(cx, move |this, window, cx| this.boost_need(chat, need, window, cx));
+                }
                 let text = match error.message.as_str() {
                     "BOOSTS_REQUIRED" => t("own_star_needs_votes").into(),
                     message => explain(message),

@@ -608,6 +608,9 @@ impl Rustgram {
                     }
                 }
                 Err(error) => {
+                    if this.update(cx, |this, cx| this.premium_limit_met(&error.message, cx)).unwrap_or(true) {
+                        return;
+                    }
                     let text = match error.message.as_str() {
                         "INVITE_REQUEST_SENT" => t("own_the_request_is_sent").to_string(),
                         message => say("own_could_not_join_2", &[("message", &message)]),

@@ -34,6 +34,8 @@ enum Place {
     Calls,
     Group { channel: bool },
     Me,
+    Premium,
+    Code(String),
     Language(String),
     Wallpaper(String),
     /// What Telegram, or nobody here, can do with it
@@ -101,6 +103,8 @@ async fn place(kind: Kind, client: i32) -> Result<Place, types::Error> {
         Kind::MessageDraft(link) => Place::Text(Written::read(&link.text)),
         Kind::InstantView(link) => Place::Article(link.url),
         Kind::Settings(link) => Place::Settings(link.section),
+        Kind::PremiumFeaturesPage(_) => Place::Premium,
+        Kind::PremiumGiftCode(link) => Place::Code(link.code),
         Kind::StarPurchase(link) => Place::Stars(link.star_count),
         Kind::SavedMessages => Place::Saved,
         Kind::ContactsPage(_) | Kind::NewPrivateChat => Place::Contacts,
@@ -184,6 +188,8 @@ impl Rustgram {
             Place::Article(url) => self.open_article(url, window, cx),
             Place::Settings(section) => self.open_settings_link(section, window, cx),
             Place::Stars(count) => self.star_top_up_link(count, window, cx),
+            Place::Premium => self.premium_page(window, cx),
+            Place::Code(slug) => self.premium_code(slug, window, cx),
             Place::Saved => {
                 self.section_forward();
                 self.write_to(self.me, window, cx)
@@ -235,6 +241,8 @@ impl Rustgram {
                 };
                 Kind::Settings(types::InternalLinkTypeSettings { section: Some(section) })
             }
+            "premium_offer" => Kind::PremiumFeaturesPage(types::InternalLinkTypePremiumFeaturesPage { referrer: said("ref") }),
+            "giftcode" => Kind::PremiumGiftCode(types::InternalLinkTypePremiumGiftCode { code: either(said("slug")) }),
             "setlanguage" => Kind::LanguagePack(types::InternalLinkTypeLanguagePack { language_pack_id: either(said("lang")) }),
             "bg" => Kind::Background(types::InternalLinkTypeBackground { background_name: either(said("slug")) }),
             "addtheme" => Kind::Theme(types::InternalLinkTypeTheme { theme_name: either(said("slug")) }),

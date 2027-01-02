@@ -108,6 +108,8 @@ pub enum Cell {
     Peer(i64),
     /// A message, by its chat
     Post(i64, i64),
+    /// The same under a word of its own
+    Said(&'static str, i64, i64),
     Link(String),
 }
 
@@ -923,7 +925,7 @@ impl Rustgram {
     }
 
     /// AddCreditsHistoryEntryTable: names on a darker side, with lines between
-    fn star_table(&self, serial: u64, rows: Vec<(&'static str, Cell)>, cx: &mut Context<Self>) -> Div {
+    pub fn star_table(&self, serial: u64, rows: Vec<(&'static str, Cell)>, cx: &mut Context<Self>) -> Div {
         let last = rows.len().saturating_sub(1);
         let rows = rows.into_iter().enumerate().map(|(at, (name, cell))| {
             let press = move |el: gpui::Stateful<Div>, act: fn(&mut Self, Cell, &mut Window, &mut Context<Self>), cell: Cell, cx: &mut Context<Self>| {
@@ -957,12 +959,15 @@ impl Rustgram {
                         }
                     }, Cell::Peer(id), cx)
                 }
-                Cell::Post(chat, message) => press(value.child(self.chat_name(chat)), |this, cell, window, cx| {
-                    if let Cell::Post(chat, message) = cell {
-                        this.close_settings(window, cx);
-                        this.show_message(chat, message, window, cx);
-                    }
-                }, Cell::Post(chat, message), cx),
+                Cell::Post(chat, message) | Cell::Said(_, chat, message) => {
+                    let name = if let Cell::Said(word, ..) = cell { word.into() } else { self.chat_name(chat) };
+                    press(value.child(name), |this, cell, window, cx| {
+                        if let Cell::Post(chat, message) = cell {
+                            this.close_settings(window, cx);
+                            this.show_message(chat, message, window, cx);
+                        }
+                    }, Cell::Post(chat, message), cx)
+                }
                 Cell::Link(url) => press(value.truncate().child(url.clone()), |this, cell, _, cx| {
                     if let Cell::Link(url) = cell {
                         this.open_address(&url, cx);

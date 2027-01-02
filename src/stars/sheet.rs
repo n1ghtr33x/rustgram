@@ -100,6 +100,8 @@ pub enum Page {
     Fee(messages::Fee),
     Earn(Box<earn::Earn>),
     Withdraw(earn::Withdraw),
+    /// Everything about Telegram Premium: src/premium
+    Premium(Box<crate::premium::Sheet>),
 }
 
 /// A question whether to give stars for something. SendCreditsBox and
@@ -136,7 +138,11 @@ pub enum Then {
 impl Bill {
     /// What makes two of them the same box
     pub fn kind(&self) -> impl PartialEq + use<> {
-        std::mem::discriminant(&self.page)
+        let sheet = match &self.page {
+            Page::Premium(sheet) => Some(std::mem::discriminant(&**sheet)),
+            _ => None,
+        };
+        (std::mem::discriminant(&self.page), sheet)
     }
 
     /// Where the keys go when it opens
@@ -321,6 +327,7 @@ impl Rustgram {
             Page::Price(field) => self.star_set_price(serial, field, window, cx),
             Page::Fee(fee) => self.star_drop_fee(serial, fee, window, cx),
             Page::Withdraw(withdraw) => self.star_withdraw(serial, withdraw, window, cx),
+            Page::Premium(sheet) => self.premium_press(serial, *sheet, window, cx),
             Page::TopUp(_) | Page::Friends(_) | Page::Deal(_) | Page::Earn(_) => self.star_close(serial, window, cx),
         }
     }
@@ -498,6 +505,7 @@ impl Rustgram {
             Page::Fee(fee) => self.fee_box(bill, fee, cx),
             Page::Earn(earn) => self.earn_box(bill, earn, cx),
             Page::Withdraw(withdraw) => self.withdraw_box(bill, withdraw, cx),
+            Page::Premium(sheet) => self.premium_box(bill, sheet, cx),
         }
     }
 
@@ -586,7 +594,7 @@ pub fn big_button(id: &'static str, label: &str, busy: bool) -> Stateful<Div> {
 }
 
 /// boxTitleClose
-fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+pub fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
     div()
         .id("star-cross")
         .absolute()

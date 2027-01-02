@@ -25,7 +25,6 @@ use gpui::{
     div, point, prelude::*, px,
 };
 use std::{cell::RefCell, collections::BTreeSet, time::Instant};
-use tdlib_rs::{enums::OptionValue, functions};
 
 /// How many names a question tells before it only counts the rest
 const NAMES: usize = 20;
@@ -349,31 +348,12 @@ impl Rustgram {
     /// Selection::pin: over the limit none of them is pinned.
     fn pin_several(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
         let folder = self.folder;
-        let name = match folder {
-            ALL => "pinned_chat_count_max",
-            ARCHIVE => "pinned_archived_chat_count_max",
-            _ => "chat_folder_chosen_chat_count_max",
-        };
-        let client = self.client();
-        cx.spawn(async move |this, cx| {
-            let most = match client {
-                Some(client) => functions::get_option(name.into(), client).await.ok(),
-                None => None,
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.folder != folder {
-                    return;
-                }
-                match most {
-                    Some(OptionValue::Integer(most)) if this.pinned_here().len() + ids.len() > most.value as usize => {
-                        this.notify_user(tn("lng_filter_pin_limit1", most.value, &[]).replace("**", ""), cx);
-                    }
-                    _ => ids.iter().for_each(|id| this.pin_chat(*id, true, cx)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let kind = crate::premium::limits::Kind::pins(folder);
+        if !self.premium_room(kind, self.pinned_here().len() + ids.len() - 1) {
+            return self.premium_limit(kind, cx);
+        }
+        ids.iter().for_each(|id| self.pin_chat(*id, true, cx));
+        cx.notify();
     }
 
     /// Selection::confirm: one chat is asked about as from its own menu,

@@ -74,11 +74,11 @@ impl Rustgram {
 
     fn link_failed(&mut self, error: types::Error, cx: &mut Context<Self>) {
         eprintln!("TDLib: {} {}", error.code, error.message);
+        if self.premium_limit_met(&error.message, cx) {
+            return;
+        }
         let text = match error.message.as_str() {
-            "CHATLISTS_TOO_MUCH" => t("own_too_many_folders_with").to_string(),
-            "INVITES_TOO_MUCH" => t("own_this_folder_already_has").into(),
-            "FILTER_INCLUDE_TOO_MUCH" => t("own_there_are_too_many").into(),
-            "INVITE_SLUG_EXPIRED" => t("own_the_link_no_longer").into(),
+            "INVITE_SLUG_EXPIRED" => t("own_the_link_no_longer").to_string(),
             message => say("own_it_did_not_work", &[("message", &message)]),
         };
         self.notify_user(text, cx);
