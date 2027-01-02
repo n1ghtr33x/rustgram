@@ -1,4 +1,5 @@
-//! Signing in by phone number, step by step as Telegram asks.
+//! Signing in by phone number, step by step as Telegram asks, and a new
+//! account for a number that has none.
 
 use crate::kit::lang::say;
 use crate::{
@@ -7,15 +8,20 @@ use crate::{
     kit::lang::{t, tf},
     app::login::Login,
     app::phone::Phone,
+    app::safety::{EMAIL_WAIT, What},
     ui::Rustgram,
 };
 use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Window};
 use std::{
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
 use tdlib_rs::{
-    enums::{AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication},
+    enums::{
+        AuthenticationCodeType, AuthorizationState, EmailAddressAuthentication, EmailAddressResetState, InputChatPhoto,
+        InputFile,
+    },
     functions, types,
 };
 
@@ -26,12 +32,56 @@ pub enum Want {
     Code,
     Email,
     EmailCode,
+    /// The first name of a new account; the last one is in `Extra`
+    Name,
+}
+
+/// What only one of the steps has
+#[derive(Clone)]
+pub enum Extra {
+    None,
+    /// Where on Fragment the code for the number is
+    Fragment(String),
+    /// The e-mail of the account can be reset by those who cannot open it:
+    /// how many seconds that takes, and whether they pass already
+    Email { wait: i32, runs: bool },
+    Name(Name),
+}
+
+/// The rest of a new account: SignupWidget
+#[derive(Clone)]
+pub struct Name {
+    pub last: Entity<TextInput>,
+    /// Whether the last name gets the focus when the page is drawn, or the first
+    pub to_last: Option<bool>,
+    pub terms: Option<types::TermsOfService>,
+    agreed: bool,
+}
+
+/// What Enter does among the names: SignupWidget::submit
+#[derive(Debug, PartialEq)]
+enum Next {
+    First,
+    Last,
+    Send,
+}
+
+impl Next {
+    /// `on` is whether Enter was pressed in the first name.
+    fn of(first: &str, last: &str, on: bool) -> Self {
+        match (first.is_empty(), last.is_empty()) {
+            (true, _) => Self::First,
+            (_, true) if on => Self::Last,
+            _ => Self::Send,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Entry {
     pub want: Want,
     pub field: Entity<TextInput>,
+    pub extra: Extra,
     /// The cells of a code whose length is known, in the place of the field,
     /// and their focus
     pub code: Option<(Code, FocusHandle)>,
@@ -210,6 +260,7 @@ impl Want {
             Want::Code => t("own_intro_code_title"),
             Want::Email => t("lng_intro_email_setup_title"),
             Want::EmailCode => t("own_intro_email_code_title"),
+            Want::Name => t("lng_signup_title"),
         }
     }
 
@@ -218,6 +269,7 @@ impl Want {
             Want::Phone => "",
             Want::Code | Want::EmailCode => t("lng_code_ph"),
             Want::Email => t("own_email_address"),
+            Want::Name => t("lng_signup_firstname"),
         }
     }
 }
@@ -228,7 +280,8 @@ impl Rustgram {
     fn show_entry(&mut self, want: Want, words: impl Fn() -> String + 'static, digits: usize, cx: &mut Context<Self>) {
         let code = (digits > 0).then(|| (Code::new(digits), cx.focus_handle().tab_stop(true)));
         let field = cx.new(|cx| TextInput::new(want.hint(), cx));
-        cx.subscribe(&field, |this, _, event, cx| match event {
+        cx.subscribe(&field, move |this, _, event, cx| match event {
+            InputEvent::Submitted if want == Want::Name => this.submit_name(true, cx),
             InputEvent::Submitted => this.submit_entry(cx),
             InputEvent::Changed => {
                 if let Some(Login::Entry(entry)) = &mut this.login {
@@ -242,7 +295,8 @@ impl Rustgram {
         .detach();
         let phone = (want == Want::Phone).then(|| self.phone_fields(cx));
         let robot = Robot::Silent(true);
-        self.login = Some(Login::Entry(Entry { want, field, code, words: Rc::new(words), error: None, busy: false, phone, robot }));
+        let (words, extra) = (Rc::new(words), Extra::None);
+        self.login = Some(Login::Entry(Entry { want, field, extra, code, words, error: None, busy: false, phone, robot }));
         self.phone_typed(cx);
         cx.notify();
     }
@@ -255,6 +309,9 @@ impl Rustgram {
             _ => return,
         };
         field.update(cx, |field, _| field.say(words));
+        if let Some(Login::Entry(Entry { extra: Extra::Name(name), .. })) = &self.login {
+            name.last.update(cx, |field, _| field.say(t("lng_signup_lastname")));
+        }
     }
 
     /// What the robot does, and its call when the time comes: sendCall.
@@ -335,6 +392,117 @@ impl Rustgram {
         self.show_entry(Want::Phone, || t("own_telegram_does_not_always").into(), 0, cx);
     }
 
+    /// What only the step that is shown has
+    fn entry_extra(&mut self, extra: Extra) {
+        if let Some(Login::Entry(entry)) = &mut self.login {
+            entry.extra = extra;
+        }
+    }
+
+    /// A number without an account: its names, a picture, and the terms.
+    fn ask_new_name(&mut self, terms: Option<types::TermsOfService>, cx: &mut Context<Self>) {
+        self.safety.picture = None;
+        self.show_entry(Want::Name, || t("lng_signup_desc").into(), 0, cx);
+        let last = cx.new(|cx| TextInput::new(t("lng_signup_lastname"), cx));
+        cx.subscribe(&last, |this, _, event, cx| match event {
+            InputEvent::Submitted => this.submit_name(false, cx),
+            _ => cx.notify(),
+        })
+        .detach();
+        self.entry_extra(Extra::Name(Name { last, to_last: None, terms, agreed: false }));
+    }
+
+    /// `on` is whether the first name has asked for that with Enter.
+    fn submit_name(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(Login::Entry(entry)) = &mut self.login else { return };
+        let Extra::Name(name) = &mut entry.extra else { return };
+        let [first, last] = [&entry.field, &name.last].map(|field| field.read(cx).text().trim().to_string());
+        let next = Next::of(&first, &last, on);
+        if entry.busy {
+            return;
+        }
+        if next != Next::Send {
+            name.to_last = Some(next == Next::Last);
+            entry.error = (next == Next::First).then(|| t("lng_bad_name").into());
+            return cx.notify();
+        }
+        // Some countries want the terms to be seen first.
+        if let Some(terms) = name.terms.clone().filter(|terms| terms.show_popup && !name.agreed) {
+            self.safety.next = Some(terms_box(terms));
+            return cx.notify();
+        }
+        (entry.busy, entry.error) = (true, None);
+        cx.notify();
+        let Some(client) = self.client() else {
+            self.login = None;
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = functions::register_user(first, last, false, client).await {
+                eprintln!("TDLib: {} {}", error.code, error.message);
+                let text = match error.message.as_str() {
+                    "FIRSTNAME_INVALID" | "LASTNAME_INVALID" => t("lng_bad_name").into(),
+                    message => explain(message),
+                };
+                let _ = this.update(cx, |this, cx| this.entry_failed(text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The terms were accepted, and the names go on their way.
+    pub fn entry_agreed(&mut self, cx: &mut Context<Self>) {
+        if let Some(Login::Entry(Entry { extra: Extra::Name(name), .. })) = &mut self.login {
+            name.agreed = true;
+            self.submit_name(false, cx);
+        }
+    }
+
+    /// The link under the names
+    pub fn entry_terms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Login::Entry(Entry { extra: Extra::Name(Name { terms: Some(terms), .. }), .. })) = &self.login {
+            self.safety_ask(terms_box(terms.clone()), window, cx);
+        }
+    }
+
+    /// The circle beside the names. The window of Windows for files is not
+    /// for the example.
+    pub fn entry_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.client() {
+            Some(_) => self.pick_picture(0, window, cx),
+            None => self.notify_user(t("own_in_the_example_windows").into(), cx),
+        }
+    }
+
+    /// A picture that was cut while signing in: it is set once there is an
+    /// account. Returns whether it is kept for that.
+    pub fn entry_keeps(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
+        let here = matches!(&self.login, Some(Login::Entry(entry)) if entry.want == Want::Name);
+        if here {
+            self.safety.picture = Some(path);
+            cx.notify();
+        }
+        here
+    }
+
+    /// The new account gets its picture.
+    pub fn entry_send_picture(&mut self, cx: &mut Context<Self>) {
+        let Some((path, client)) = self.safety.picture.take().zip(self.client()) else { return };
+        let photo = InputFile::Local(types::InputFileLocal { path: path.to_string_lossy().into_owned() });
+        let photo = InputChatPhoto::Static(types::InputChatPhotoStatic { photo });
+        self.attempt(t("own_could_not_set_the_photo"), cx, functions::set_profile_photo(photo, false, client));
+    }
+
+    /// The code of Fragment is in a browser.
+    pub fn entry_fragment(&mut self, cx: &mut Context<Self>) {
+        let Some(Login::Entry(Entry { extra: Extra::Fragment(url), .. })) = &self.login else { return };
+        let url = url.clone();
+        match self.client() {
+            Some(_) => self.open_address(&url, cx),
+            None => self.notify_user(url, cx),
+        }
+    }
+
     /// Telegram's steps on the way in. Returns whether it was one of them.
     pub fn on_entry(&mut self, state: &AuthorizationState, cx: &mut Context<Self>) -> bool {
         match state {
@@ -342,8 +510,15 @@ impl Rustgram {
             AuthorizationState::WaitCode(state) => {
                 let info = &state.code_info;
                 let (number, kind) = (info.phone_number.clone(), info.r#type.clone());
-                let words = move || format!("+{number}. {}", describe(&kind));
+                self.safety.phone = format!("+{number}");
+                let words = move || match &kind {
+                    AuthenticationCodeType::Fragment(_) => fragment_words(&number),
+                    kind => format!("+{number}. {}", describe(kind)),
+                };
                 self.show_entry(Want::Code, words, code_length(&info.r#type), cx);
+                if let AuthenticationCodeType::Fragment(code) = &info.r#type {
+                    self.entry_extra(Extra::Fragment(code.url.clone()));
+                }
                 self.entry_robot(Robot::of(info), cx);
             }
             AuthorizationState::WaitEmailAddress(_) => self.show_entry(
@@ -355,14 +530,9 @@ impl Rustgram {
             AuthorizationState::WaitEmailCode(state) => {
                 let (to, digits) = (state.code_info.email_address_pattern.clone(), state.code_info.length.max(0) as usize);
                 self.show_entry(Want::EmailCode, move || say("own_we_have_sent_the", &[("to", &to)]), digits, cx);
+                self.entry_extra(email_extra(state.email_address_reset_state.as_ref()));
             }
-            AuthorizationState::WaitRegistration(_) => {
-                self.ask_number(cx);
-                self.entry_failed(
-                    t("own_there_is_no_account").into(),
-                    cx,
-                );
-            }
+            AuthorizationState::WaitRegistration(state) => self.ask_new_name(Some(state.terms_of_service.clone()), cx),
             // The client was closed to begin anew with the phone number.
             AuthorizationState::Closing if self.by_phone => {}
             AuthorizationState::Closed if self.by_phone => self.connect(cx),
@@ -374,6 +544,10 @@ impl Rustgram {
     pub fn entry_failed(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(Login::Entry(entry)) = &mut self.login {
             (entry.busy, entry.error) = (false, Some(text));
+            // A code that was sent is not left in the field.
+            if matches!(entry.want, Want::Code | Want::EmailCode) {
+                entry.field.update(cx, |field, cx| drop(field.take(cx)));
+            }
             // CodeWidget::showCodeError
             if let Some((code, _)) = &mut entry.code {
                 code.refuse();
@@ -386,6 +560,9 @@ impl Rustgram {
         let Some(Login::Entry(entry)) = &mut self.login else { return };
         if entry.busy {
             return;
+        }
+        if entry.want == Want::Name {
+            return self.submit_name(false, cx);
         }
         let text = match &mut entry.code {
             // CodeInput::requestCode: a code with empty cells is not sent.
@@ -416,19 +593,23 @@ impl Rustgram {
         cx.notify();
         let Some(client) = self.td.as_ref().map(|td| td.client) else {
             match want {
-                Want::Phone => {
-                    let phone = phone.unwrap_or_default();
-                    let words = move || say("own_in_the_example_the", &[("unwrap_or_default", &phone)]);
-                    self.show_entry(Want::Code, words, 5, cx);
-                    self.entry_robot(Robot::Waits(Instant::now() + Duration::from_secs(65)), cx);
+                Want::Phone => self.entry_pretend(phone.unwrap_or_default(), cx),
+                Want::Code if text == "12345" && self.safety.phone.ends_with("777") => {
+                    let text = t("own_these_words_stand").repeat(12);
+                    let text = types::FormattedText { text, entities: Vec::new() };
+                    self.ask_new_name(Some(types::TermsOfService { text, min_user_age: 16, show_popup: true }), cx)
                 }
                 _ if text == "12345" => self.login = None,
                 _ => self.entry_failed(t("lng_bad_code").into(), cx),
             }
             return;
         };
+        if let Some(phone) = &phone {
+            self.safety.phone = phone.clone();
+        }
         cx.spawn(async move |this, cx| {
             let result = match want {
+                Want::Name => Ok(()),
                 Want::Phone => {
                     let phone = phone.unwrap_or_default();
                     functions::set_authentication_phone_number(phone, None, client).await
@@ -445,11 +626,41 @@ impl Rustgram {
             if let Err(error) = result {
                 eprintln!("TDLib: {} {}", error.code, error.message);
                 let _ = this.update(cx, |this, cx| {
+                    if error.message == "PHONE_NUMBER_BANNED" {
+                        this.safety.next = Some(What::Banned(this.safety.phone.clone()));
+                    }
                     this.entry_failed(explain(&error.message), cx)
                 });
             }
         })
         .detach();
+    }
+
+    /// The example has a number for every way that Telegram may go: the last
+    /// digits of 555 are for an e-mail, 666 for a ban, 777 for a new account,
+    /// 444 for a password that was forgotten, and +888 is a number of Fragment.
+    fn entry_pretend(&mut self, phone: String, cx: &mut Context<Self>) {
+        self.safety.phone = phone.clone();
+        let words = {
+            let phone = phone.clone();
+            move || say("own_in_the_example_the", &[("unwrap_or_default", &phone)])
+        };
+        if phone.starts_with("+888") {
+            let number = phone.trim_start_matches('+').to_string();
+            self.show_entry(Want::Code, move || fragment_words(&number), 5, cx);
+            self.entry_extra(Extra::Fragment("https://fragment.com/numbers".into()));
+        } else if phone.ends_with("555") {
+            self.show_entry(Want::EmailCode, || say("own_we_have_sent_the", &[("to", &"a***@example.com")]), 6, cx);
+            self.entry_extra(Extra::Email { wait: EMAIL_WAIT, runs: false });
+        } else if phone.ends_with("666") {
+            self.safety.next = Some(What::Banned(phone));
+            self.entry_failed(explain("PHONE_NUMBER_BANNED"), cx);
+        } else if phone.ends_with("444") {
+            self.ask_password(String::new(), None, cx);
+        } else {
+            self.show_entry(Want::Code, words, 5, cx);
+            self.entry_robot(Robot::Waits(Instant::now() + Duration::from_secs(65)), cx);
+        }
     }
 
     pub fn entry_again(&mut self, cx: &mut Context<Self>) {
@@ -499,9 +710,50 @@ impl Rustgram {
     }
 }
 
+/// lng_intro_fragment_about: where the code for an anonymous number is
+fn fragment_words(number: &str) -> String {
+    tf("lng_intro_fragment_about", &[("phone_number", &format!("+{number}"))])
+}
+
+fn terms_box(terms: types::TermsOfService) -> What {
+    What::Terms { id: String::new(), text: terms.text.text, age: terms.min_user_age, agreed: false }
+}
+
+/// Whether the e-mail of an account can be reset, as Telegram says
+fn email_extra(state: Option<&EmailAddressResetState>) -> Extra {
+    match state {
+        None => Extra::None,
+        Some(EmailAddressResetState::Available(state)) => Extra::Email { wait: state.wait_period, runs: false },
+        Some(EmailAddressResetState::Pending(state)) => Extra::Email { wait: state.reset_in, runs: true },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_account_goes_on_when_it_has_a_name() {
+        // Enter goes from the first name to an empty last one, and the button does not.
+        assert_eq!(Next::of("", "", true), Next::First);
+        assert_eq!(Next::of("", "Karenina", false), Next::First);
+        assert_eq!((Next::of("Anna", "", true), Next::of("Anna", "", false)), (Next::Last, Next::Send));
+        assert_eq!(Next::of("Anna", "Karenina", true), Next::Send);
+        let text = types::FormattedText { text: "words".into(), entities: Vec::new() };
+        let terms = terms_box(types::TermsOfService { text, min_user_age: 16, show_popup: true });
+        assert!(matches!(terms, What::Terms { id, age: 16, agreed: false, .. } if id.is_empty()));
+    }
+
+    #[test]
+    fn an_email_that_is_lost_can_be_reset_when_telegram_says_so() {
+        let available = types::EmailAddressResetStateAvailable { wait_period: 60 };
+        let pending = types::EmailAddressResetStatePending { reset_in: 5 };
+        assert!(matches!(email_extra(None), Extra::None));
+        let extra = email_extra(Some(&EmailAddressResetState::Available(available)));
+        assert!(matches!(extra, Extra::Email { wait: 60, runs: false }));
+        let extra = email_extra(Some(&EmailAddressResetState::Pending(pending)));
+        assert!(matches!(extra, Extra::Email { wait: 5, runs: true }));
+    }
 
     fn typed(code: &mut Code, keys: &[&str]) -> Option<String> {
         keys.iter().fold(None, |_, key| code.key(key).1)

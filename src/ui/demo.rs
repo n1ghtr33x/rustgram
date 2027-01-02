@@ -26,6 +26,7 @@ impl Rustgram {
     /// Opens the made-up chats, showing the chat `open` or else the first one.
     pub fn show_demo(&mut self, open: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         self.login = None;
+        self.safety.asks = crate::app::safety::demo_asks();
         self.chats = model::demo();
         self.folders = model::demo_folders();
         self.recent = crate::chats::recent::Recent::demo();

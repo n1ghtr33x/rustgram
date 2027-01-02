@@ -369,6 +369,7 @@ pub struct Rustgram {
     /// Whether the main menu is open
     pub drawer: bool,
     pub settings: Option<crate::settings::window::Settings>,
+    pub safety: crate::app::safety::State,
     /// How many boxes for the account have been opened
     pub forms: u64,
     pub viewer: Option<Viewer>,
@@ -651,6 +652,7 @@ impl Rustgram {
             friends: Vec::new(),
             counted: Default::default(),
             effects: Default::default(),
+            safety: Default::default(),
             articles: Vec::new(),
             tunes: Default::default(),
             saved: Vec::new(),

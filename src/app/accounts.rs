@@ -175,7 +175,7 @@ impl Shell {
     pub fn new(demo: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = match demo {
             true => List::parse(""),
-            false => List::parse(&fs::read_to_string(List::path()).unwrap_or_default()),
+            false => List::parse(&crate::app::layout::read_whole(&List::path()).unwrap_or_default()),
         };
         let mut shell = Self {
             accounts: Vec::new(),

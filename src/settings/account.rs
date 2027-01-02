@@ -987,6 +987,11 @@ impl Rustgram {
                     anyhow::Ok((cut(&from, place, zoom)?, moving))
                 });
                 match work.await {
+                    // A new account gets it once there is one.
+                    Ok((ready, None)) if this.update(cx, |this, cx| this.entry_keeps(ready.clone(), cx)).unwrap_or(false) => {
+                        let _ = this.update_in(cx, |this, window, cx| this.close_dialog(window, cx));
+                        return;
+                    }
                     Ok(ready) => (*path, *film) = ready,
                     Err(error) => {
                         eprintln!("profile picture: {error:#}");
@@ -1574,6 +1579,7 @@ impl Rustgram {
                     .into_any_element(),
             );
         }
+        body.extend(self.reset_rows(state, cx));
         if state.has_password {
             body.push(gap().into_any_element());
             body.push(

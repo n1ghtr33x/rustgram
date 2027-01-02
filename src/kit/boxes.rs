@@ -174,7 +174,8 @@ pub enum Dialog {
     Font(crate::kit::theme::font::Fonts),
     /// The wallpapers of Telegram, and one that is tried on before it is taken
     Wallpaper(crate::settings::window::Wallpapers),
-    Terms { id: String, text: String },
+    /// The guards of the account: a ban, the terms, a lost password, its end
+    Safety(Box<crate::app::safety::Safety>),
     /// Signing out of a site, or of all with zero
     LeaveSite { id: i64, name: String },
     /// Whether to connect through the proxy of a link
@@ -425,6 +426,10 @@ impl Rustgram {
             Dialog::Folder(editing) => window.focus(&editing.name.focus_handle(cx), cx),
             Dialog::Except(except) => window.focus(&except.find.focus_handle(cx), cx),
             Dialog::Country(find) => window.focus(&find.focus_handle(cx), cx),
+            Dialog::Safety(safety) => match safety.fields.first() {
+                Some(field) => window.focus(&field.focus_handle(cx), cx),
+                None => window.focus(&self.dialog_focus, cx),
+            },
             Dialog::Form(form) => match form.fields.first() {
                 Some(field) => window.focus(&field.focus_handle(cx), cx),
                 None => window.focus(&self.dialog_focus, cx),
@@ -691,6 +696,7 @@ impl Rustgram {
                 self.submit_form(window, cx);
                 return;
             }
+            Some(Dialog::Safety(_)) => return self.safety_submit(window, cx),
             Some(Dialog::Giveaway(_) | Dialog::Status(_) | Dialog::Calls(_)) => return,
             Some(Dialog::Stickers(set)) if set.installed && !set.official && set.order.is_none() => {
                 let (ids, title) = (vec![set.id], Some(set.title.clone()));
@@ -847,7 +853,7 @@ impl Rustgram {
             Dialog::FolderLinks(_) => {}
             Dialog::FolderInvite(invite) => self.accept_folder(invite, cx),
             Dialog::LeaveSite { id, .. } => self.leave_site(id, cx),
-            Dialog::Terms { id, .. } => self.accept_terms(id, cx),
+            Dialog::Safety(_) => {}
             Dialog::Devices | Dialog::ShowScreen | Dialog::Later { .. } => {}
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
             Dialog::Seen { .. } | Dialog::Export { .. } | Dialog::Boosts(_) => {}
@@ -1396,15 +1402,7 @@ impl Rustgram {
                 (t("lng_font_box_title"), self.font_box(fonts, scale, cx), t("lng_settings_save"), "lightButtonFg")
             }
             Dialog::Wallpaper(papers) => self.wallpapers_box(papers, scale, cx),
-            Dialog::Terms { text: words, .. } => {
-                let body = div()
-                    .id("terms")
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .child(words.clone());
-                let body = crate::kit::scroll::scrolled("terms-scroll", body, |bar| bar.solid().edges());
-                (t("lng_bot_terms"), div().child(body), t("lng_action_gift_offer_accept"), "lightButtonFg")
-            }
+            Dialog::Safety(safety) => self.render_safety(safety, scale, cx),
             Dialog::LeaveSite { id: 0, .. } => {
                 let note = t("own_log_out_of_all_sites");
                 (t("own_signing_in_to_sites"), text(note.into()), t("own_log_out"), "attentionButtonFg")
@@ -1479,6 +1477,7 @@ impl Rustgram {
         let cancel = match dialog {
             Dialog::ThemeKeep(_) => t("lng_theme_revert"),
             Dialog::Login(login) => Self::login_no(login),
+            Dialog::Safety(safety) if !action.is_empty() => Self::safety_no(safety),
             _ if action.is_empty() => t("lng_close"),
             _ => t("lng_cancel"),
         };
