@@ -1,0 +1,634 @@
+//! Telegram Business: what a company shows of itself and what it answers by
+//! itself. settings_business.cpp and settings/business of Telegram Desktop.
+//!
+//! Other people see all of this, so nothing leaves this program before the
+//! user presses «Save». What is being changed on a page is a `Draft`, which
+//! knows what Telegram has and what the page shows now; leaving it with
+//! changes asks first. Telegram Desktop has no such button: it sends the page
+//! when it is left.
+
+mod auto;
+mod demo;
+mod hours;
+mod place;
+mod recipients;
+mod replies;
+mod stickers;
+
+use crate::{
+    kit::{
+        anim,
+        boxes::{Dialog, label},
+        input::{InputEvent, TextInput},
+        lang::{say, t},
+        theme::c,
+    },
+    premium::{cover, draw, feature_line, premium_button},
+    settings::window::{Page, note, plain_row, tell},
+    ui::{Rustgram, active_button},
+};
+use auto::Auto;
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, ListState, ScrollHandle, Stateful, Window, div,
+    prelude::*, px,
+};
+use hours::{Hours, Time};
+use place::Place;
+pub use replies::Kind;
+use std::collections::HashMap;
+use tdlib_rs::{enums::UserFullInfo, functions, types};
+
+/// A page about the company
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Area {
+    /// The list of the others
+    Home,
+    Hello,
+    Away,
+    /// The quick replies, and the messages of one of them
+    Replies,
+    Reply(Kind),
+    Hours,
+    Place,
+}
+
+impl Area {
+    pub fn title(self) -> &'static str {
+        t(match self {
+            Self::Home => "lng_business_title",
+            Self::Hello | Self::Reply(Kind::Hello) => "lng_greeting_title",
+            Self::Away | Self::Reply(Kind::Away) => "lng_away_title",
+            Self::Replies | Self::Reply(Kind::Own) => "lng_replies_title",
+            Self::Hours => "lng_hours_title",
+            Self::Place => "lng_location_title",
+        })
+    }
+
+    /// Only the list itself can be looked at without Premium.
+    pub fn needs_premium(self) -> bool {
+        self != Self::Home
+    }
+
+    pub fn up(self) -> Option<Self> {
+        match self {
+            Self::Home => None,
+            Self::Reply(Kind::Hello) => Some(Self::Hello),
+            Self::Reply(Kind::Away) => Some(Self::Away),
+            Self::Reply(Kind::Own) => Some(Self::Replies),
+            _ => Some(Self::Home),
+        }
+    }
+}
+
+/// What a page is filled in with
+#[derive(Clone, Debug, PartialEq)]
+enum Form {
+    Auto(Auto),
+    Hours(Hours),
+    Place(Place),
+}
+
+impl Form {
+    /// Whether Telegram would get the same. What is switched off may have been
+    /// changed, and nobody would know.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Auto(a), Self::Auto(b)) => a.same(b),
+            (Self::Hours(a), Self::Hours(b)) => a.wire() == b.wire(),
+            (Self::Place(a), Self::Place(b)) => a.wire() == b.wire() && a.wrong() == b.wrong(),
+            _ => false,
+        }
+    }
+}
+
+/// A page that is being changed
+#[derive(Clone)]
+pub struct Draft {
+    area: Area,
+    /// What Telegram has, and what the page shows
+    first: Form,
+    now: Form,
+    /// The fields of the page, whose texts are in `now` too
+    fields: Vec<Entity<TextInput>>,
+    /// It is on its way to Telegram.
+    busy: bool,
+    error: Option<String>,
+}
+
+impl Draft {
+    fn is_changed(&self) -> bool {
+        !self.first.same(&self.now)
+    }
+
+    /// Whether it is still wanted on that page: the messages that a page
+    /// speaks of have a page of their own behind it.
+    fn covers(&self, area: Area) -> bool {
+        self.area == area || area.up() == Some(self.area)
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    /// What Telegram has, by the page it is for. Nothing before it has told.
+    known: HashMap<Area, Form>,
+    draft: Option<Draft>,
+    /// Why the open page cannot be shown
+    trouble: Option<String>,
+    zones: Vec<types::TimeZone>,
+    pub replies: replies::Replies,
+}
+
+/// What a menu over the pages is about
+#[derive(Clone)]
+pub enum Menu {
+    /// A message of the open quick reply
+    Message(i64),
+    /// The open quick reply itself
+    Reply,
+}
+
+/// What a box is about. All of them are `Dialog::Business`.
+#[derive(Clone)]
+pub enum Ask {
+    /// Whether what was changed is thrown away, and the page that is next. No
+    /// page closes the settings.
+    Leave(Option<Page>),
+    Day { day: usize, spans: Vec<hours::Span> },
+    Time(Time),
+    Zone { scroll: ScrollHandle },
+    People(recipients::Choosing),
+    /// After how many days somebody is greeted again
+    Period,
+    /// The name of a new quick reply, or of an old one
+    Name { old: Option<i32>, field: Entity<TextInput>, error: Option<String> },
+    DeleteReply(i32),
+    DeleteMessage(i64),
+    Stickers { goal: stickers::For, list: ListState },
+}
+
+impl Ask {
+    pub fn focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        match self {
+            Self::Name { field, .. } => Some(field.focus_handle(cx)),
+            _ => self.find().map(|field| field.focus_handle(cx)),
+        }
+    }
+
+    /// The field that Esc empties first
+    pub fn find(&self) -> Option<&Entity<TextInput>> {
+        match self {
+            Self::People(choosing) => Some(&choosing.find),
+            _ => None,
+        }
+    }
+}
+
+/// Why Telegram has refused
+fn explained(error: &types::Error) -> String {
+    eprintln!("business: {} {}", error.code, error.message);
+    match error.message.as_str() {
+        "BUSINESS_RECIPIENTS_EMPTY" => t("lng_greeting_recipients_empty").into(),
+        "PREMIUM_ACCOUNT_REQUIRED" => t("own_business_premium").into(),
+        message => say("own_it_did_not_work", &[("message", &message)]),
+    }
+}
+
+/// The height of the bar with the button, and of the words over it
+const SAVE: f32 = 58.;
+const WRONG: f32 = 44.;
+
+impl Rustgram {
+    /// The open page, if it is one of these
+    fn business_area(&self) -> Option<Area> {
+        match self.settings.as_ref()?.page() {
+            Page::Business(area) => Some(area),
+            _ => None,
+        }
+    }
+
+    /// The box that is open
+    fn business_ask(&mut self) -> Option<&mut Ask> {
+        match &mut self.dialog {
+            Some(Dialog::Business(ask)) => Some(&mut **ask),
+            _ => None,
+        }
+    }
+
+    pub fn business_open(&mut self, area: Area, cx: &mut Context<Self>) {
+        self.business.trouble = None;
+        if !self.business.draft.as_ref().is_some_and(|draft| draft.covers(area)) {
+            self.business.draft = None;
+        }
+        self.business_read(cx);
+        self.business_begin(cx);
+        self.business_want_replies(cx);
+        match area {
+            Area::Hours => self.business_zones(cx),
+            Area::Reply(_) => self.business_reply_begin(cx),
+            _ => {}
+        }
+    }
+
+    /// What Telegram has of this account now
+    fn business_read(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client() else { return };
+        let me = self.me;
+        cx.spawn(async move |this, cx| {
+            let found = functions::get_user_full_info(me, client).await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(UserFullInfo::UserFullInfo(full)) => this.business_told(full.business_info.as_ref(), cx),
+                Err(error) => this.business_failed(explained(&error), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The same when it comes by itself, from another device too
+    pub fn business_told(&mut self, info: Option<&types::BusinessInfo>, cx: &mut Context<Self>) {
+        let known = &mut self.business.known;
+        let hello = Auto::greeting(info.and_then(|info| info.greeting_message_settings.as_ref()));
+        let away = Auto::away(info.and_then(|info| info.away_message_settings.as_ref()));
+        known.insert(Area::Hello, Form::Auto(hello));
+        known.insert(Area::Away, Form::Auto(away));
+        known.insert(Area::Hours, Form::Hours(Hours::read(info.and_then(|info| info.opening_hours.as_ref()))));
+        known.insert(Area::Place, Form::Place(Place::read(info.and_then(|info| info.location.as_ref()))));
+        self.business_begin(cx);
+    }
+
+    fn business_failed(&mut self, words: String, cx: &mut Context<Self>) {
+        // A page that is filled in already stays as it is.
+        match self.business.draft.is_some() {
+            true => self.notify_user(words, cx),
+            false => self.business.trouble = Some(words),
+        }
+        cx.notify();
+    }
+
+    /// Fills the open page in with what Telegram has. What the user has
+    /// changed on it stays.
+    fn business_begin(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.business_area() else { return };
+        let area = self.business.draft.as_ref().map_or(open, |draft| draft.area);
+        let Some(form) = self.business.known.get(&area).cloned() else { return };
+        match &mut self.business.draft {
+            Some(draft) if draft.busy => return,
+            Some(draft) if draft.is_changed() => draft.first = form,
+            _ => {
+                let fields = self.business_fields(&form, cx);
+                let (first, now) = (form.clone(), form);
+                self.business.draft = Some(Draft { area, first, now, fields, busy: false, error: None });
+            }
+        }
+        if area == Area::Hours {
+            self.business_zones(cx);
+        }
+        self.business_want_map(cx);
+        cx.notify();
+    }
+
+    fn business_fields(&self, form: &Form, cx: &mut Context<Self>) -> Vec<Entity<TextInput>> {
+        let mut field = |hint, text: &str, put: fn(&mut Form, String)| {
+            let field = cx.new(|cx| TextInput::new(hint, cx));
+            field.update(cx, |field, cx| field.set(text, cx));
+            cx.subscribe(&field, move |this, field, event, cx| {
+                if matches!(event, InputEvent::Changed) {
+                    let text = field.read(cx).text().to_string();
+                    this.business_edit(cx, |form| put(form, text));
+                    this.business_want_map(cx);
+                }
+            })
+            .detach();
+            field
+        };
+        match form {
+            Form::Auto(_) | Form::Hours(_) => Vec::new(),
+            Form::Place(place) => vec![
+                field(t("lng_location_address"), &place.address, |form, text| {
+                    if let Form::Place(place) = form {
+                        place.address = text;
+                    }
+                }),
+                field(t("own_coordinates_or_a_link"), &place.typed, |form, text| {
+                    if let Form::Place(place) = form {
+                        place.typed = text;
+                    }
+                }),
+            ],
+        }
+    }
+
+    /// The user changes something on the page.
+    fn business_edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Form)) {
+        if let Some(draft) = &mut self.business.draft {
+            change(&mut draft.now);
+            draft.error = None;
+            cx.notify();
+        }
+    }
+
+    /// Why the page cannot be saved as it stands
+    fn business_wrong(&self, form: &Form) -> Option<String> {
+        match form {
+            Form::Auto(auto) => auto.wrong(self.business_reply_count(auto.kind().name())).map(Into::into),
+            Form::Hours(_) => None,
+            Form::Place(place) => place.wrong(),
+        }
+    }
+
+    /// The button «Save» was pressed.
+    fn business_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.business.draft.clone().filter(|draft| !draft.busy && draft.is_changed()) else { return };
+        let wrong = self.business_wrong(&draft.now);
+        let (area, sent) = (draft.area, draft.now);
+        let Some(draft) = &mut self.business.draft else { return };
+        draft.error = wrong;
+        if draft.error.is_some() {
+            return cx.notify();
+        }
+        draft.busy = true;
+        cx.notify();
+        let Some(client) = self.client() else { return self.business_saved(area, sent, Ok(()), window, cx) };
+        let shortcut = match &sent {
+            Form::Auto(auto) => self.business.replies.number(auto.kind().name()),
+            _ => 0,
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match &sent {
+                Form::Auto(auto) if auto.away => {
+                    functions::set_business_away_message_settings(auto.away_wire(shortcut), client).await
+                }
+                Form::Auto(auto) => {
+                    functions::set_business_greeting_message_settings(auto.greeting_wire(shortcut), client).await
+                }
+                Form::Hours(hours) => functions::set_business_opening_hours(hours.wire(), client).await,
+                Form::Place(place) => functions::set_business_location(place.wire(), client).await,
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.business_saved(area, sent, result, window, cx));
+        })
+        .detach();
+    }
+
+    /// Telegram has answered. Only what it has agreed to is taken for saved;
+    /// otherwise the page stays with everything that was chosen.
+    fn business_saved(
+        &mut self,
+        area: Area,
+        sent: Form,
+        result: Result<(), types::Error>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.business_area() == Some(area);
+        if result.is_ok() {
+            self.business.known.insert(area, sent.clone());
+            self.notify_user(t("own_saved").into(), cx);
+        }
+        let draft = self.business.draft.as_mut().filter(|draft| draft.area == area);
+        match result {
+            Ok(()) => {
+                let Some(draft) = draft else { return };
+                (draft.busy, draft.first) = (false, sent);
+                // Something else may have been changed meanwhile.
+                if open && !draft.is_changed() {
+                    self.settings_back(window, cx);
+                }
+            }
+            Err(error) => {
+                let words = explained(&error);
+                match draft {
+                    Some(draft) => (draft.busy, draft.error) = (false, Some(words)),
+                    None => self.notify_user(words, cx),
+                }
+                // Nobody knows what has come through before the line broke.
+                self.business_read(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks before changes are left behind; `to` is the page that is next.
+    /// Says whether the settings have to stay as they are until the answer.
+    pub fn business_stays(&mut self, to: Option<Page>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let stays = self.settings.is_some()
+            && self.business.draft.as_ref().is_some_and(|draft| {
+                let covered = matches!(to, Some(Page::Business(area)) if draft.covers(area));
+                !covered && draft.is_changed()
+            });
+        if stays {
+            self.ask(Dialog::Business(Box::new(Ask::Leave(to))), window, cx);
+        }
+        stays
+    }
+
+    fn business_left(&mut self, to: Option<Page>, window: &mut Window, cx: &mut Context<Self>) {
+        self.business.draft = None;
+        self.close_boxes(window, cx);
+        match to {
+            Some(page) => self.turn_to(page, window, cx),
+            None => self.close_settings(window, cx),
+        }
+    }
+
+    // The pages
+
+    pub fn business_rows(&self, area: Area, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        match area {
+            Area::Home => return self.business_home(cx),
+            Area::Replies => return self.business_reply_list(cx),
+            _ => {}
+        }
+        let Some(draft) = self.business.draft.as_ref().filter(|draft| draft.area == area) else {
+            return self.business_waiting(area, cx);
+        };
+        match &draft.now {
+            // The page tells how many messages there are.
+            Form::Auto(_) if !self.business.replies.are_known() && self.client().is_some() => self.business_waiting(area, cx),
+            Form::Auto(auto) => self.business_auto_page(auto, cx),
+            Form::Hours(hours) => self.business_hours_page(hours, cx),
+            Form::Place(place) => self.business_place_page(draft, place, cx),
+        }
+    }
+
+    /// Before Telegram has answered
+    fn business_waiting(&self, area: Area, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(trouble) = &self.business.trouble else {
+            let wait = anim::infinite_radial("business-wait", 32., 3., c("windowActiveTextFg"));
+            return vec![div().flex().justify_center().p(px(30.)).child(wait).into_any_element()];
+        };
+        let again = plain_row("business-again")
+            .text_color(c("windowActiveTextFg"))
+            .child(t("lng_bot_download_retry"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.business_open(area, cx);
+                cx.notify();
+            }));
+        vec![note(trouble.clone()).pt(px(14.)).into_any_element(), again.into_any_element()]
+    }
+
+    fn business_home(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = self.may_have_status();
+        let about = t(if on { "lng_business_unlocked" } else { "lng_business_about" });
+        let mut rows = vec![cover(t("lng_business_title"), about).into_any_element()];
+        const ROWS: [(&str, Area, &str, &str, &str); 5] = [
+            (
+                "business-greeting",
+                Area::Hello,
+                "settings_premium_status",
+                "lng_business_subtitle_greeting_messages",
+                "lng_business_about_greeting_messages",
+            ),
+            (
+                "business-away",
+                Area::Away,
+                "settings_business_away",
+                "lng_business_subtitle_away_messages",
+                "lng_business_about_away_messages",
+            ),
+            (
+                "business-replies",
+                Area::Replies,
+                "settings_business_quick",
+                "lng_business_subtitle_quick_replies",
+                "lng_business_about_quick_replies",
+            ),
+            (
+                "business-hours",
+                Area::Hours,
+                "settings_business_hours",
+                "lng_business_subtitle_opening_hours",
+                "lng_business_about_opening_hours",
+            ),
+            (
+                "business-location",
+                Area::Place,
+                "settings_business_location",
+                "lng_business_subtitle_location",
+                "lng_business_about_location",
+            ),
+        ];
+        for (at, (id, area, sign, title, about)) in ROWS.into_iter().enumerate() {
+            let (title, about) = (t(title), t(about));
+            tell(&id.into(), &title.into());
+            let color = draw::height_color(at as f32 / ROWS.len() as f32);
+            let press = cx.listener(move |this, _: &ClickEvent, window, cx| match !area.needs_premium() || this.may_have_status() {
+                true => this.turn_to(Page::Business(area), window, cx),
+                false => this.premium_needed("business", about.into(), cx),
+            });
+            rows.push(feature_line(id.into(), sign, title, about, color).on_click(press).into_any_element());
+        }
+        if !on && self.premium_offered() {
+            let button = premium_button("business-premium", t("lng_premium_summary_title").into())
+                .on_click(cx.listener(|this, _, window, cx| this.turn_to(Page::Premium, window, cx)));
+            // settingsPremiumButtonPadding
+            rows.push(div().p(px(11.)).child(button).into_any_element());
+        }
+        rows
+    }
+
+    /// What stands under the page and does not scroll, and how high it is
+    pub fn business_footer(&self, page: Page, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
+        let Page::Business(area) = page else { return None };
+        if matches!(area, Area::Reply(_)) {
+            return self.business_reply_foot(cx);
+        }
+        let draft = self.business.draft.as_ref().filter(|draft| draft.area == area)?;
+        if !draft.busy && !draft.is_changed() {
+            return None;
+        }
+        let wrong = draft.error.as_ref().map(|error| {
+            div()
+                .h(px(WRONG))
+                .px(px(22.))
+                .pt(px(6.))
+                .overflow_hidden()
+                .text_color(c("boxTextFgError"))
+                .line_height(px(18.))
+                .line_clamp(2)
+                .child(error.clone())
+        });
+        let high = SAVE + if wrong.is_some() { WRONG } else { 0. };
+        let button = active_button("business-save", if draft.busy { "" } else { t("lng_settings_save") })
+            .when(draft.busy, |el| el.child(anim::infinite_radial("business-busy", 20., 2., c("activeButtonFg"))))
+            .on_click(cx.listener(|this, _, window, cx| this.business_save(window, cx)));
+        let bar = div()
+            .flex_none()
+            .h(px(high))
+            .border_t_1()
+            .border_color(c("shadowFg"))
+            .children(wrong)
+            .child(div().px(px(11.)).py(px(7.)).child(crate::ui::key_stop(button, "activeButtonBgOver")));
+        Some((high, bar.into_any_element()))
+    }
+
+    // The boxes
+
+    /// The title of a box, what is in it, its main button and the colour of that
+    pub fn business_box(&self, ask: &Ask, cx: &mut Context<Self>) -> (&'static str, Div, &'static str, &'static str) {
+        let (save, usual) = (t("lng_settings_save"), "lightButtonFg");
+        match ask {
+            Ask::Leave(_) => (
+                t("own_business_unsaved_title"),
+                label(t("own_business_unsaved")),
+                t("own_business_leave"),
+                "attentionButtonFg",
+            ),
+            Ask::Day { day, spans } => (hours::day_title(*day), self.business_day_box(spans, cx), save, usual),
+            Ask::Time(time) => ("", self.business_time_box(time, cx), save, usual),
+            Ask::Zone { scroll } => (t("lng_hours_time_zone_title"), self.business_zone_box(scroll, cx), "", usual),
+            Ask::People(choosing) => (choosing.title(), self.business_people_box(choosing, cx), save, usual),
+            Ask::Period => (t("lng_greeting_period_title"), self.business_period_box(cx), "", usual),
+            Ask::Name { old, field, error } => (
+                t(if old.is_some() { "lng_replies_edit_title" } else { "lng_replies_add_title" }),
+                self.business_name_box(*old, field, error.as_deref()),
+                save,
+                usual,
+            ),
+            Ask::DeleteReply(_) => ("", label(t("lng_replies_delete_sure")), t("lng_box_delete"), "attentionButtonFg"),
+            Ask::DeleteMessage(_) => {
+                ("", label(t("lng_selected_delete_sure_this")), t("lng_box_delete"), "attentionButtonFg")
+            }
+            Ask::Stickers { list, .. } => (t("lng_chat_intro_choose_sticker"), self.business_sticker_box(list, cx), "", usual),
+        }
+    }
+
+    /// The entries of a menu over the pages
+    pub fn business_menu(&self, menu: &Menu, scale: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        match menu {
+            Menu::Message(id) => self.business_message_menu(*id, scale, cx),
+            Menu::Reply => self.business_reply_menu(scale, cx),
+        }
+    }
+
+    /// The main button of the open box, or Enter
+    pub fn business_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.business_ask() else { return };
+        match ask {
+            Ask::Leave(to) => {
+                let to = *to;
+                self.business_left(to, window, cx)
+            }
+            Ask::Day { .. } => self.business_day_chosen(window, cx),
+            Ask::Time(_) => self.business_time_chosen(window, cx),
+            Ask::Zone { .. } | Ask::Period | Ask::Stickers { .. } => {}
+            Ask::People(_) => self.business_chosen(window, cx),
+            Ask::Name { .. } => self.business_named(window, cx),
+            Ask::DeleteReply(id) => {
+                let id = *id;
+                self.close_dialog(window, cx);
+                self.business_reply_gone(id, window, cx)
+            }
+            Ask::DeleteMessage(id) => {
+                let id = *id;
+                self.close_dialog(window, cx);
+                self.business_reply_delete_message(id, cx)
+            }
+        }
+    }
+
+    /// A wheel of the open box was turned.
+    pub fn business_wheel(&mut self, which: usize, change: impl FnOnce(&mut crate::settings::window::Wheel)) {
+        if let Some(Ask::Time(time)) = self.business_ask() {
+            time.turn(which, change);
+        }
+    }
+}

@@ -1453,3 +1453,17 @@ never meet a key of Telegram. New lines go anywhere: git joins them.
 "own_crash_title" = "Rustgram закрылся из-за ошибки";
 "own_crash_about" = "Прошлый запуск прервался. Вот что об этом записано в журнале на этом компьютере. Никуда это не отправляется, а слова из переписки сюда не попадают.";
 "own_workdir_failed" = "Не удалось открыть папку из «-workdir»: {folder}\n\n{error}\n\nПрограмма не запущена, обычная папка не тронута. Если путь заканчивается на \\ перед кавычкой, уберите эту черту.";
+"own_business_unsaved_title" = "Изменения не сохранены";
+"own_business_unsaved" = "То, что вы изменили на этой странице, не сохранено, и этого пока никто не видит. Выйти без сохранения?";
+"own_business_leave" = "Не сохранять";
+"own_business_premium" = "Для этого нужен Telegram Premium.";
+"own_business_address_needed" = "К месту на карте нужен адрес.";
+"own_business_too_long" = "Не больше {count} знаков";
+"own_business_people_limit#one" = "Здесь можно выбрать не больше {count} человека";
+"own_business_people_limit#few" = "Здесь можно выбрать не больше {count} человек";
+"own_business_people_limit#many" = "Здесь можно выбрать не больше {count} человек";
+"own_business_people_limit#other" = "Здесь можно выбрать не больше {count} человека";
+"own_business_no_messages" = "Сначала добавьте хотя бы одно сообщение.";
+"own_business_away_order" = "Конец должен быть позже начала.";
+"own_business_bad_name" = "Буквы, цифры и подчёркивания, не больше {count}.";
+"own_business_file_unread" = "Некоторые файлы не удалось прочитать.";

@@ -1,0 +1,43 @@
+//! The company of the example
+
+use super::{auto::{Auto, When}, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
+use crate::ui::Rustgram;
+use gpui::Context;
+use tdlib_rs::types;
+
+impl Rustgram {
+    /// `--premium=tg://settings/business/hours` and the like open its pages.
+    pub fn business_demo(&mut self, cx: &mut Context<Self>) {
+        let span = |day: i32, from: i32, to: i32| types::BusinessOpeningHoursInterval {
+            start_minute: day * DAY + from * 60,
+            end_minute: day * DAY + to * 60,
+        };
+        let mut week: Vec<_> = (0..4).flat_map(|day| [span(day, 9, 13), span(day, 14, 18)]).collect();
+        // Until two in the night, and a day without an end
+        week.extend([span(4, 12, 26), span(5, 0, 24)]);
+        let replies = [
+            ("hello", vec!["Здравствуйте! Чем можем помочь?"]),
+            ("адрес", vec!["Мы на Примерной улице, 12, вход со двора.", "Рядом есть парковка."]),
+            ("цены", vec!["Цены на сайте: https://example.com/prices"]),
+        ];
+        for (name, messages) in replies {
+            for message in messages {
+                self.business_reply_made_up(name, made_up_item(message));
+            }
+        }
+        let who = Who { all_but: true, excluded: Chats { kinds: [false, false, true, false], users: vec![13] }, ..Who::default() };
+        let hello = Auto { on: true, who, ..Auto::greeting(None) };
+        let away = Auto { when: When::Outside, ..Auto::away(None) };
+        let info = types::BusinessInfo {
+            location: Some(types::BusinessLocation { location: None, address: "Примерная улица, 12".into() }),
+            opening_hours: Some(types::BusinessOpeningHours { time_zone_id: "Europe/Kyiv".into(), opening_hours: week }),
+            local_opening_hours: None,
+            next_open_in: 0,
+            next_close_in: 0,
+            greeting_message_settings: hello.greeting_wire(1),
+            away_message_settings: away.away_wire(0),
+            start_page: None,
+        };
+        self.business_told(Some(&info), cx);
+    }
+}

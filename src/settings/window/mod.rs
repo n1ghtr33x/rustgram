@@ -2,6 +2,7 @@
 
 use crate::kit::lang::{say, word};
 use crate::{
+    business::Area,
     kit::input::TextInput,
     kit::lang::t,
     telegram::model::ChatKind,
@@ -49,7 +50,7 @@ pub use wallpapers::Wallpapers;
 pub use wheel::{Wheel, wheels};
 pub(crate) use timer::{PERIODS, period};
 
-const WIDTH: f32 = 392.;
+pub const WIDTH: f32 = 392.;
 /// Muted for good, as Telegram writes it
 const FOREVER: i32 = i32::MAX;
 /// Sizes of the text in messages
@@ -100,6 +101,8 @@ pub enum Page {
     Stars { ton: bool },
     /// What Telegram Premium gives, and its price
     Premium,
+    /// What a company shows of itself and answers by itself
+    Business(Area),
     /// The search over all the others
     Search,
 }
@@ -142,13 +145,14 @@ impl Page {
             Self::Stars { ton: false } => t("lng_settings_credits"),
             Self::Stars { ton: true } => t("lng_settings_currency"),
             Self::Premium => t("lng_premium_summary_title"),
+            Self::Business(area) => area.title(),
             Self::Search => t("lng_dlg_filter"),
         }
     }
 
     /// The page that a row with this name leads to
     fn titled(label: &str) -> Option<Self> {
-        const NAMED: [Page; 31] = [
+        const NAMED: [Page; 32] = [
             Page::Account,
             Page::Notifications,
             Page::Apart,
@@ -180,6 +184,7 @@ impl Page {
             Page::Stars { ton: false },
             Page::Stars { ton: true },
             Page::Premium,
+            Page::Business(Area::Home),
         ];
         let rules = PRIVATE[..ROWS].iter().copied().chain([Private::Peer]).map(Self::Rule);
         NAMED.into_iter().chain(rules).find(|page| page.title() == label)
@@ -197,6 +202,7 @@ impl Page {
             Self::Downloads => Some(Self::Data),
             Self::Interface | Self::TranslateTo | Self::TranslateSkip => Some(Self::Language),
             Self::Quick | Self::Palette => Some(Self::Chats),
+            Self::Business(area) => Some(area.up().map_or(Self::Main, Self::Business)),
             _ => Some(Self::Main),
         }
     }
@@ -299,6 +305,8 @@ enum Menu {
     Copy(&'static str, String),
     /// Of something that was found: its link, and what to forget
     Found { link: Option<String>, recent: Option<SharedString> },
+    /// Of the pages about the company
+    Business(crate::business::Menu),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -312,6 +320,13 @@ pub enum Idle {
 impl Settings {
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    /// Scrolls the open page to its last row.
+    pub fn to_end(&self) {
+        if let Some(scroll) = self.scrolls.get(&self.page) {
+            scroll.scroll_to_bottom();
+        }
     }
 
     /// Whether an option of Telegram is on, once that is known
@@ -385,6 +400,9 @@ impl Rustgram {
     }
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.business_stays(None, window, cx) {
+            return;
+        }
         self.settings = None;
         // A page for signing in takes it from there to its own field.
         let focus = if self.login.is_some() { self.root_focus.clone() } else { gpui::Focusable::focus_handle(&self.composer, cx) };
@@ -412,6 +430,9 @@ impl Rustgram {
     }
 
     pub fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.business_stays(Some(page), window, cx) {
+            return;
+        }
         let Some(settings) = &mut self.settings else { return };
         // A page starts at its top, and is found where it was on the way back.
         if settings.page.up() != Some(page) {
@@ -442,6 +463,7 @@ impl Rustgram {
             Page::Palette => self.load_narrow(window, cx),
             Page::Stars { ton } => self.star_open_page(ton, cx),
             Page::Premium => self.premium_load(cx),
+            Page::Business(area) => self.business_open(area, cx),
             Page::Interface => {
                 self.load_interface(cx);
                 self.load_narrow(window, cx);
@@ -463,6 +485,14 @@ impl Rustgram {
             _ => {}
         }
         cx.notify();
+    }
+
+    pub fn business_menu_at(&mut self, menu: crate::business::Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.change_settings(|settings| settings.menu = Some((at, Menu::Business(menu))), cx)
+    }
+
+    pub fn business_menu_shut(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(|settings| settings.menu = None, cx)
     }
 
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {

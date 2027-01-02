@@ -112,7 +112,7 @@ impl Rustgram {
             );
         };
         if self.log_shown().is_some() {
-            let context = self.plain_context(chat, width, scale, cx);
+            let context = self.plain_context(chat.id, width, scale, cx);
             return self.journal_view(base, context, window, cx);
         }
         let (id, kind, muted) = (chat.id, chat.kind, chat.muted);

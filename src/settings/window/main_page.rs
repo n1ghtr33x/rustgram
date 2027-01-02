@@ -33,7 +33,10 @@ impl Rustgram {
         let page = settings.page;
         let scroll = settings.scrolls.get(&page).cloned().unwrap_or_default();
         begin_page(&scroll);
-        let body = self.settings_body(page, settings, scale, cx);
+        let body = match page {
+            Page::Business(Area::Reply(_)) => self.business_reply_page(window, cx),
+            _ => self.settings_body(page, settings, scale, cx),
+        };
         let field = match page {
             Page::Search => settings.find.clone(),
             Page::Interface | Page::TranslateTo | Page::TranslateSkip | Page::Palette => settings.narrow.clone(),
@@ -41,6 +44,7 @@ impl Rustgram {
         };
         let field = field.map(|field| self.search_field(field, scale, cx));
         let field_height = if field.is_some() { search::FIELD } else { 0. };
+        let (footer_height, footer) = self.business_footer(page, cx).unzip();
         // infoLayerTopBarBack, infoLayerTopBarClose
         let button = |id: &'static str, name: &'static str| {
             div()
@@ -65,7 +69,7 @@ impl Rustgram {
         let room = high - 2. * top;
         settings.layer.window.set(high);
         // infoLayerTopBarHeight, the page, and boxRadius under it
-        let full = BAR + field_height + settings.layer.content.get() + 8.;
+        let full = BAR + field_height + settings.layer.content.get() + footer_height.unwrap_or(8.);
         let passed = -scroll.offset().y.as_f32();
         // scrollTillBottom: the layer goes on to the edge of the window until
         // the end of the page is near.
@@ -91,7 +95,7 @@ impl Rustgram {
                     .truncate()
                     .text_size(px(16.)) // boxTitleFont
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(page.title()),
+                    .child(self.business_reply_title().unwrap_or_else(|| page.title().into())),
             )
             .when(page == Page::Main && self.login.is_none(), |el| {
                 el.child(button("settings-search", "top_bar_search").on_click(cx.listener(
@@ -101,6 +105,13 @@ impl Rustgram {
                     |this, event: &ClickEvent, _, cx| {
                         let menu = Some((event.position(), Menu::Main));
                         this.change_settings(|settings| settings.menu = menu, cx)
+                    },
+                )))
+            })
+            .when(self.business_reply_dots(), |el| {
+                el.child(button("business-reply-dots", "title_menu_dots").on_click(cx.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        this.business_menu_at(crate::business::Menu::Reply, event.position(), cx)
                     },
                 )))
             })
@@ -150,7 +161,8 @@ impl Rustgram {
             .flex_col()
             .child(bar)
             .children(field)
-            .child(div().flex_1().min_h_0().child(list));
+            .child(div().flex_1().min_h_0().child(list))
+            .children(footer);
         let body = match &self.sections.settings.slide {
             Some(slide) => slide.draw((!whole).then(|| settings.layer.before.get()), body),
             None => body,
@@ -236,6 +248,7 @@ impl Rustgram {
             Page::Shortcuts => self.shortcuts_page(scale, cx),
             Page::Stars { ton } => self.star_page(ton, cx),
             Page::Premium => self.premium_rows(cx),
+            Page::Business(area) => self.business_rows(area, cx),
             Page::Search => self.search_page(scale, cx),
         }
     }
@@ -278,6 +291,7 @@ impl Rustgram {
                     },
                 )));
             }
+            Menu::Business(menu) => items = self.business_menu(&menu, scale, cx),
             Menu::Found { link, recent } => {
                 let (copy, forget) = (t("lng_context_copy_link"), t("lng_recent_remove"));
                 items.extend(link.map(|link| {
@@ -518,6 +532,7 @@ impl Rustgram {
         // BuildPremiumSection
         if self.has_premium() || self.premium_offered() {
             body.push(link("settings-premium", "menu_star", t("lng_premium_summary_title"), String::new(), Page::Premium));
+            body.push(link("settings-business", "menu_shop", t("lng_business_title"), String::new(), Page::Business(Area::Home)));
         }
         let own = |own: Option<crate::stars::Amount>| own.filter(|own| !own.is_zero());
         let (stars, ton) = (own(self.stars.own), own(self.stars.ton));

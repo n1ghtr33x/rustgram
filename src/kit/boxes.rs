@@ -204,6 +204,8 @@ pub enum Dialog {
     /// Whether to open a mini app
     App(crate::bots::webapp::Launch),
     Pay(Box<crate::bots::pay::Bill>),
+    /// A question of the pages about the company
+    Business(Box<crate::business::Ask>),
     /// Choosing the folder to put a chat into
     ToFolder { chat: i64 },
     /// Whether all key combinations become the usual ones again
@@ -228,8 +230,8 @@ pub struct Boxes {
 
 impl Boxes {
     /// What makes two boxes the same one. The steps of a new group, what the
-    /// list of contacts asks, what is asked about a bot or about stars, and who
-    /// may see a story lie over one another.
+    /// list of contacts asks, what is asked about a bot, about stars or about the
+    /// company, and who may see a story lie over one another.
     fn kind(dialog: &Dialog) -> impl PartialEq + use<> {
         let step = match dialog {
             Dialog::Contacts(contacts) => Some(contacts.step()),
@@ -247,7 +249,11 @@ impl Boxes {
             Dialog::Pay(bill) => Some(bill.kind()),
             _ => None,
         };
-        (std::mem::discriminant(dialog), step, goal, story, page)
+        let business = match dialog {
+            Dialog::Business(ask) => Some(std::mem::discriminant(&**ask)),
+            _ => None,
+        };
+        (std::mem::discriminant(dialog), step, goal, story, page, business)
     }
 
     /// showBox with LayerOption::KeepOther: `new` lies over the open box,
@@ -448,6 +454,7 @@ impl Rustgram {
                 let field = bill.focus(cx).unwrap_or_else(|| self.dialog_focus.clone());
                 window.focus(&field, cx)
             }
+            Dialog::Business(ask) => window.focus(&ask.focus(cx).unwrap_or_else(|| self.dialog_focus.clone()), cx),
             // Otherwise Enter would send what is in the composer.
             _ => window.focus(&self.dialog_focus, cx),
         }
@@ -569,6 +576,10 @@ impl Rustgram {
             Some(Dialog::LinkCall(Step::Invite { find, .. })) => find.clone(),
             Some(Dialog::Hand(hand)) => hand.find.clone(),
             Some(Dialog::Except(except)) => except.find.clone(),
+            Some(Dialog::Business(ask)) => match ask.find() {
+                Some(find) => find.clone(),
+                None => return false,
+            },
             Some(Dialog::Country(find)) => find.clone(),
             Some(Dialog::Font(fonts)) => fonts.find().clone(),
             Some(Dialog::Manage(manage)) => match manage.find() {
@@ -705,6 +716,7 @@ impl Rustgram {
                 return;
             }
             Some(Dialog::Safety(_)) => return self.safety_submit(window, cx),
+            Some(Dialog::Business(_)) => return self.business_submit(window, cx),
             Some(Dialog::Status(_) | Dialog::Calls(_)) => return,
             Some(Dialog::Stickers(set)) if set.installed && !set.official && set.order.is_none() => {
                 let (ids, title) = (vec![set.id], Some(set.title.clone()));
@@ -872,7 +884,7 @@ impl Rustgram {
             Dialog::ClearStorage => self.clear_storage(cx),
             Dialog::ResetNotifications => self.reset_notifications(cx),
             Dialog::Except(except) => self.save_except(except, window, cx),
-            Dialog::Form(_) | Dialog::Country(_) | Dialog::Pay(_) => {}
+            Dialog::Form(_) | Dialog::Country(_) | Dialog::Pay(_) | Dialog::Business(_) => {}
             Dialog::ResetKeys => self.reset_shortcuts(cx),
             Dialog::CancelEdit => self.cancel_edit(cx),
             Dialog::Discard(asked) => self.discard_recording(asked, window, cx),
@@ -1446,6 +1458,7 @@ impl Rustgram {
             }
             // It brings its own title and buttons.
             Dialog::Pay(_) => ("", div(), "", "lightButtonFg"),
+            Dialog::Business(ask) => self.business_box(ask, cx),
             Dialog::DeleteStory(_) => {
                 let note = t("own_delete_this_story_it");
                 ("", text(note.into()), t("lng_box_delete"), "attentionButtonFg")

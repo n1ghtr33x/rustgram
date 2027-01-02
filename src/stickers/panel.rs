@@ -286,6 +286,11 @@ impl Panel {
         self.found_stickers.as_ref().unwrap_or(&self.sticker_rows)
     }
 
+    /// All of them, whatever is looked for in the panel
+    pub fn stickers_known(&self) -> Rc<Vec<StickerRow>> {
+        self.sticker_rows.clone()
+    }
+
     fn shown_gifs(&self) -> &Rc<Vec<GifRow>> {
         self.found_gifs.as_ref().unwrap_or(&self.gif_rows)
     }

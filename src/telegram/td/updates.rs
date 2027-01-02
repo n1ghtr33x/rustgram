@@ -681,6 +681,10 @@ impl Rustgram {
                 let what = if u.is_upload { t("lng_sr_chat_sending") } else { t("lng_sr_message_downloading") };
                 self.notify_user(say("own_is_slower_only_premium", &[("what", &what)]), cx);
             }
+            Update::QuickReplyShortcut(_)
+            | Update::QuickReplyShortcutDeleted(_)
+            | Update::QuickReplyShortcuts(_)
+            | Update::QuickReplyShortcutMessages(_) => self.business_reply_told(update, cx),
             update => self.star_update(update, cx),
         }
         false

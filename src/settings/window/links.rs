@@ -100,6 +100,12 @@ const LINKS: &[(&str, Page, &str)] = &[
     ("stars/gift", Page::Stars { ton: false }, "star-gift"),
     ("ton", Page::Stars { ton: true }, ""),
     ("premium", Page::Premium, ""),
+    ("business", Page::Business(Area::Home), ""),
+    ("business/greeting", Page::Business(Area::Hello), ""),
+    ("business/away", Page::Business(Area::Away), ""),
+    ("business/replies", Page::Business(Area::Replies), ""),
+    ("business/hours", Page::Business(Area::Hours), ""),
+    ("business/location", Page::Business(Area::Place), ""),
     ("folders", Page::Folders, ""),
     ("folders/create", Page::Folders, "settings-new-folder"),
     ("folders/show-tags", Page::Folders, "folder-tags"),
@@ -137,6 +143,7 @@ fn written(section: &SettingsSection) -> String {
         S::MyStars(section) => ("stars", section.subsection.as_str()),
         S::MyToncoins => ("ton", ""),
         S::Premium => ("premium", ""),
+        S::Business(section) => ("business", section.subsection.as_str()),
         _ => ("", ""),
     };
     [name, rest].join("/").trim_end_matches('/').into()
@@ -178,6 +185,11 @@ impl Rustgram {
         }
         let (page, row) = section.as_ref().map_or((Page::Main, ""), |section| meant(&written(section)));
         let page = if matches!(section, Some(SettingsSection::Search)) { Page::Search } else { page };
+        // The list says what each of them gives and how to have it.
+        let page = match page {
+            Page::Business(area) if area.needs_premium() && !self.may_have_status() => Page::Business(Area::Home),
+            _ => page,
+        };
         self.turn_to(page, window, cx);
         light(row);
         // Some links open what the row would.
@@ -212,6 +224,8 @@ mod tests {
         let section = types::SettingsSectionDevices::default();
         assert_eq!(meant(&written(&SettingsSection::Devices(section))), (Page::Sessions, ""));
         assert_eq!(meant(&written(&SettingsSection::Premium)), (Page::Premium, ""));
+        let section = types::SettingsSectionBusiness { subsection: "hours/edit".into() };
+        assert_eq!(meant(&written(&SettingsSection::Business(section))), (Page::Business(Area::Hours), ""));
         let section = types::SettingsSectionMyStars { subsection: "gift".into() };
         assert_eq!(meant(&written(&SettingsSection::MyStars(section))), (Page::Stars { ton: false }, "star-gift"));
         assert_eq!(meant(&written(&SettingsSection::MyToncoins)), (Page::Stars { ton: true }, ""));

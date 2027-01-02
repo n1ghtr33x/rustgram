@@ -15,6 +15,8 @@ pub mod giveaway;
 pub mod limits;
 pub mod page;
 
+pub use page::{cover, feature_line, premium_button};
+
 use crate::{
     kit::{
         icons::icon,
