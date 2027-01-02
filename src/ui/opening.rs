@@ -391,6 +391,7 @@ impl Rustgram {
             self.load_bot(id, cx);
             self.ad_load(id, cx);
             self.want_greeting(id, cx);
+            self.gift_want(id, cx);
             self.want_wall(id, cx);
             self.panel_follows(cx);
             if self.profile.is_some() && self.columns(window).1 >= BESIDE {

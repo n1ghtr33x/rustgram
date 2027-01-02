@@ -6,6 +6,7 @@ mod bots;
 mod calls;
 mod chats;
 mod editor;
+mod gifts;
 mod groups;
 mod kit;
 mod media;

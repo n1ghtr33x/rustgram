@@ -747,8 +747,14 @@ impl Rustgram {
             }
             // Enter in a field never pays, it only keeps a price that was typed.
             Some(Dialog::Pay(bill)) => {
-                if let (crate::stars::sheet::Page::Price(_), serial) = (&bill.page, bill.serial) {
-                    self.star_press(serial, window, cx);
+                // Nothing is paid with Enter.
+                let free = match &bill.page {
+                    crate::stars::sheet::Page::Price(_) => true,
+                    crate::stars::sheet::Page::Gift(page) => matches!(**page, crate::gifts::Page::Name(_)),
+                    _ => false,
+                };
+                if free {
+                    self.star_press(bill.serial, window, cx);
                 }
                 return;
             }
@@ -1491,7 +1497,11 @@ impl Rustgram {
         // Such a box brings its buttons.
         let details = match dialog {
             Dialog::Login(login) if login.has_details() => Some(self.login_details(login, scale, cx)),
-            Dialog::Pay(bill) => Some(self.pay_box(bill, cx)),
+            // In a low window the whole of it is scrolled: its button is at the end.
+            Dialog::Pay(bill) => {
+                let room = div().id(("pay-room", bill.serial)).max_h(px(crate::ui::list_room(16., f32::MAX)));
+                Some(div().child(room.overflow_y_scroll().child(self.pay_box(bill, cx))))
+            }
             Dialog::AboutAds(about) => Some(self.ad_about_box(about, cx)),
             _ => None,
         };

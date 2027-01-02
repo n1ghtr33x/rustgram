@@ -34,6 +34,7 @@ pub enum Act {
     Manage,
     VideoChat,
     LiveStream,
+    Gift,
     Report,
     Leave,
 }
@@ -55,6 +56,7 @@ impl Act {
             Self::Manage => ("profile-manage", "profile_manage", "lng_profile_action_short_manage"),
             Self::VideoChat => ("profile-room", "profile_live_stream", "lng_profile_action_short_video_chat"),
             Self::LiveStream => ("profile-room", "profile_live_stream", "lng_profile_action_short_live_stream"),
+            Self::Gift => ("profile-gift", "profile_gift", "lng_profile_action_short_gift"),
             Self::Report => ("profile-report", "profile_report", "lng_profile_action_short_report"),
             Self::Leave => ("profile-leave", "profile_leave", "lng_profile_action_short_leave"),
         };
@@ -79,6 +81,8 @@ struct Place {
     may_manage: bool,
     /// A call goes on there, or can be begun
     room: bool,
+    /// Gifts can be given there.
+    gifts: bool,
 }
 
 /// TopBar::setupActions: three at the most, and «More» after them
@@ -96,6 +100,7 @@ fn acts(place: &Place) -> Vec<Act> {
         (either(Act::Discuss, Act::Channel), group && place.linked),
         (Act::Manage, place.may_manage),
         (either(Act::LiveStream, Act::VideoChat), group && place.joined && place.room),
+        (Act::Gift, place.gifts),
         (Act::Report, group && !place.joined),
         (Act::Leave, group && place.joined),
     ];
@@ -131,6 +136,8 @@ impl Rustgram {
             linked: self.linked_to(profile.peer).is_some(),
             may_manage: self.may_manage(profile.peer),
             room: chat.is_some_and(|chat| chat.room != 0 || chat.power.calls),
+            // The button is not for the own channel, though the menu has it.
+            gifts: self.gift_takes(profile) && !chat.is_some_and(|chat| chat.power.owner),
         })
     }
 
@@ -165,6 +172,7 @@ impl Rustgram {
             Act::Discuss | Act::Channel => self.open_linked(peer, window, cx),
             Act::Manage => self.ask_manage(peer, manage::Page::Main, window, cx),
             Act::VideoChat | Act::LiveStream => self.press_room_button(peer, window, cx),
+            Act::Gift => self.gift_shop(user, window, cx),
             Act::Report => self.report(peer, Vec::new(), 0, String::new(), String::new(), window, cx),
             Act::Leave => self.ask(Dialog::Leave { chat: peer }, window, cx),
         }
@@ -360,6 +368,10 @@ impl Rustgram {
         if chat.is_some_and(|chat| chat.power.invite) {
             let page: Press = Box::new(move |this, window, cx| this.ask_adding(peer, window, cx));
             add("menu-members", "menu_invite", t("lng_profile_add_participant"), page);
+        }
+        if self.gift_takes(profile) {
+            let press: Press = Box::new(move |this, window, cx| this.gift_shop(user, window, cx));
+            add("menu-gift", "menu_gift_premium", t("lng_profile_gift_premium"), press);
         }
         if self.has_stats(peer) {
             let press: Press = Box::new(move |this, window, cx| this.ask_stats(peer, None, window, cx));

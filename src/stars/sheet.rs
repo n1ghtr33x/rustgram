@@ -29,8 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tdlib_rs::{
-    enums::{InputInvoice, PaymentResult},
-    types::Error,
+    enums::{InputInvoice, PaymentResult, TelegramPaymentPurpose},
+    types::{self, Error},
 };
 
 /// How long Telegram may think before the box says that nothing is known yet
@@ -55,7 +55,13 @@ pub struct Paying((i32, String));
 
 impl Paying {
     pub fn begin(client: i32, invoice: &InputInvoice) -> Option<Self> {
-        Self::of(client, format!("{invoice:?}"))
+        Self::of(client, match invoice {
+            // Other words with the same gift are no other gift.
+            InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) }) => {
+                format!("premium gift {} {}", gift.user_id, gift.month_count)
+            }
+            _ => format!("{invoice:?}"),
+        })
     }
 
     /// The same for what has no invoice, by a name of its own
@@ -109,6 +115,7 @@ pub enum Page {
     Fee(messages::Fee),
     Earn(Box<earn::Earn>),
     Withdraw(earn::Withdraw),
+    Gift(Box<crate::gifts::Page>),
     /// Everything about Telegram Premium: src/premium
     Premium(Box<crate::premium::Sheet>),
     /// A post that is suggested to a channel: src/suggest
@@ -149,11 +156,13 @@ pub enum Then {
 impl Bill {
     /// What makes two of them the same box
     pub fn kind(&self) -> impl PartialEq + use<> {
-        let sheet = match &self.page {
-            Page::Premium(sheet) => Some(std::mem::discriminant(&**sheet)),
-            _ => None,
+        // Which of the pages about gifts or Premium it is
+        let inner = match &self.page {
+            Page::Gift(page) => (Some(std::mem::discriminant(&**page)), None),
+            Page::Premium(sheet) => (None, Some(std::mem::discriminant(&**sheet))),
+            _ => (None, None),
         };
-        (std::mem::discriminant(&self.page), sheet)
+        (std::mem::discriminant(&self.page), inner)
     }
 
     /// Where the keys go when it opens
@@ -162,6 +171,7 @@ impl Bill {
             Page::Price(field) | Page::Friends(field) => Some(field.clone()),
             Page::Withdraw(withdraw) => Some(withdraw.first()),
             Page::Invoice(check) => check.first_field(),
+            Page::Gift(page) => page.field(),
             Page::Suggest(sheet) => sheet.first_field(),
             _ => None,
         };
@@ -381,6 +391,7 @@ impl Rustgram {
             Page::Price(field) => self.star_set_price(serial, field, window, cx),
             Page::Fee(fee) => self.star_drop_fee(serial, fee, window, cx),
             Page::Withdraw(withdraw) => self.star_withdraw(serial, withdraw, window, cx),
+            Page::Gift(page) => self.gift_press(serial, *page, window, cx),
             Page::Premium(sheet) => self.premium_press(serial, *sheet, window, cx),
             Page::Suggest(sheet) => self.suggest_press_sheet(serial, *sheet, window, cx),
             Page::TopUp(_) | Page::Friends(_) | Page::Deal(_) | Page::Earn(_) => self.star_close(serial, window, cx),
@@ -569,6 +580,7 @@ impl Rustgram {
             Page::Fee(fee) => self.fee_box(bill, fee, cx),
             Page::Earn(earn) => self.earn_box(bill, earn, cx),
             Page::Withdraw(withdraw) => self.withdraw_box(bill, withdraw, cx),
+            Page::Gift(page) => self.gift_box(bill, page, cx),
             Page::Premium(sheet) => self.premium_box(bill, sheet, cx),
             Page::Suggest(sheet) => self.suggest_box(bill, sheet, cx),
         }
@@ -745,6 +757,20 @@ mod tests {
         assert!(Paying::begin(1, &invoice("a")).is_some());
     }
 
+    #[test]
+    fn premium_is_not_given_twice_at_once_whatever_goes_with_it() {
+        let gift = |user_id, month_count, text: &str| {
+            let text = types::FormattedText { text: text.into(), entities: Vec::new() };
+            let gift = types::TelegramPaymentPurposePremiumGift { currency: "USD".into(), amount: 1_199, user_id, month_count, text };
+            InputInvoice::Telegram(types::InputInvoiceTelegram { purpose: TelegramPaymentPurpose::PremiumGift(gift) })
+        };
+        let first = Paying::begin(-7, &gift(2, 3, "a"));
+        assert!(first.is_some() && Paying::begin(-7, &gift(2, 3, "b")).is_none());
+        assert!(Paying::begin(-7, &gift(3, 3, "a")).is_some() && Paying::begin(-7, &gift(2, 6, "a")).is_some());
+        drop(first);
+        assert!(Paying::begin(-7, &gift(2, 3, "b")).is_some());
+    }
+
     /// A box that is open for a while already
     fn read(serial: u64) -> Bill {
         let since = Instant::now().checked_sub(GRACE * 2).unwrap();
@@ -759,7 +785,8 @@ mod tests {
         // The request goes on, and its button still waits.
         assert!(bill.busy.is_some() && !bill.may_press());
         bill.tell("unknown".into());
-        assert!(bill.busy.is_none());
+        // The words are read first: the second of two quick presses does nothing.
+        assert!(bill.busy.is_none() && !bill.may_press());
         bill.tell_unread("offline".into());
         assert_eq!(bill.told.as_deref(), Some("unknown"));
     }

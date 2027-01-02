@@ -310,7 +310,7 @@ impl Rustgram {
             page.push(row.on_click(cx.listener(move |this, _, _, cx| this.star_turn_ads(owner, !on, cx))).into_any_element());
             page.push(note(t("lng_channel_earn_off_about")).into_any_element());
         }
-        let list = div().id("star-earn").max_h(px(520.)).overflow_y_scroll().children(page);
+        let list = div().id("star-earn").max_h(px(crate::ui::list_room(100., 520.))).overflow_y_scroll().children(page);
         sheet.child(scroll::scrolled("star-earn-scroll", list, |bar| bar.solid()))
     }
 

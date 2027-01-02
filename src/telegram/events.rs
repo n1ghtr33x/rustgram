@@ -2,10 +2,7 @@
 //! Telegram shows it in the middle, without a bubble.
 
 use crate::kit::lang::{say, t, word};
-use tdlib_rs::{
-    enums::{MessageContent as Content, MessageSender},
-    types,
-};
+use tdlib_rs::enums::{MessageContent as Content, MessageSender};
 
 /// Who did it, and how to find out about the others.
 pub struct Scene<'a> {
@@ -36,17 +33,6 @@ fn stars(count: i64) -> String {
     format!("{count} {}", word(last, "own_word_stars"))
 }
 
-fn time(months: i32, days: i32) -> String {
-    match months {
-        0 => format!("{days} {}", word(days, "own_word_days")),
-        months => format!("{months} {}", word(months, "own_word_months")),
-    }
-}
-
-fn with_text(line: String, text: &types::FormattedText) -> String {
-    if text.text.is_empty() { line } else { format!("{line}\n«{}»", text.text) }
-}
-
 /// Things that are said in the middle of the chat.
 pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
     let name = if scene.name.is_empty() { t("own_a_member_2") } else { scene.name };
@@ -65,6 +51,9 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
         MessageSender::User(user) => person(user.user_id),
         MessageSender::Chat(chat) => person(chat.chat_id),
     };
+    if let Some(text) = crate::gifts::words::line(content, scene) {
+        return Some((text, 0));
+    }
     let text = match content {
         Content::MessageBasicGroupChatCreate(m) => {
             format!("{} «{}»", act(t("own_created_the_group"), t("own_created_the_group_2")), m.title)
@@ -177,26 +166,6 @@ pub fn line(content: &Content, scene: &Scene) -> Option<Event> {
             };
             say("own_it_is_between_and", &[("value", &sender(&m.traveler_id)), ("value2", &sender(&m.watcher_id)), ("far", &far)])
         }
-        Content::MessageGiftedPremium(m) => with_text(
-            say("own_telegram_premium_for", &[("value", &act(t("own_gave"), t("own_gave_2"))), ("value2", &time(m.month_count, m.day_count))]),
-            &m.text,
-        ),
-        Content::MessagePremiumGiftCode(m) => {
-            let channel = m.creator_id.as_ref().map(sender).unwrap_or_default();
-            let from = (m.is_from_giveaway, m.is_unclaimed);
-            with_text(crate::premium::code::words(&channel, from, m.month_count.into(), m.day_count.into()), &m.text)
-        }
-        Content::MessageGiftedStars(m) => {
-            format!("{} {}", act(t("own_gave"), t("own_gave_2")), stars(m.star_count))
-        }
-        Content::MessageGift(m) => with_text(
-            say("own_a_gift_for", &[("value", &act(t("own_sent"), t("own_sent_2"))), ("value2", &stars(m.gift.star_count))]),
-            &m.text,
-        ),
-        Content::MessageUpgradedGift(m) => {
-            let gift = format!("«{} #{}»", m.gift.title, m.gift.number);
-            format!("{} {gift}", act(t("own_sent_a_rare_gift"), t("own_sent_a_rare_gift_2")))
-        }
         Content::MessageGiveawayCreated(_) => t("own_a_giveaway_has_started").into(),
         Content::MessageGiveawayCompleted(m) => {
             let count = m.winner_count;
@@ -299,6 +268,7 @@ pub fn words(content: &Content) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tdlib_rs::types;
 
     fn say(content: &Content, out: bool, channel: bool) -> Option<Event> {
         let names = |id| (id == 5).then(|| "Лена".to_string());

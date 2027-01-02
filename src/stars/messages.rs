@@ -9,6 +9,7 @@ use super::{
     sheet::{Bill, Page, Spend, What, big_button, centered},
 };
 use crate::{
+    gifts::words::worth,
     kit::{
         boxes::checkbox,
         emoji,
@@ -23,7 +24,7 @@ use gpui::{Context, Div, Window, div, prelude::*, px};
 use std::{collections::HashMap, rc::Rc};
 use tdlib_rs::{
     enums::{
-        self, CanSendMessageToUserResult, GiftResalePrice, MessageContent as Content, MessageSendingState,
+        self, CanSendMessageToUserResult, MessageContent as Content, MessageSendingState,
     },
     functions, types,
 };
@@ -413,13 +414,6 @@ impl Rustgram {
     }
 }
 
-fn worth(price: &GiftResalePrice) -> String {
-    match price {
-        GiftResalePrice::Star(price) => format!("{} {STAR}", price.star_count),
-        GiftResalePrice::Ton(price) => format!("{} {GEM}", Amount::nanos(price.toncoin_cent_count.saturating_mul(10_000_000)).text()),
-    }
-}
-
 /// What Telegram tells in the middle of a chat about stars and Toncoins
 pub fn line(content: &Content, scene: &Scene) -> Option<String> {
     let (out, from) = (scene.out, scene.name);
@@ -449,7 +443,7 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
         }
         Content::MessageRefundedUpgradedGift(_) => t("lng_action_gift_refunded").into(),
         Content::MessageUpgradedGiftPurchaseOffer(m) => {
-            let gift = format!("{} #{}", m.gift.title, m.gift.number);
+            let gift = crate::gifts::name(&m.gift);
             let cost = worth(&m.price);
             match out {
                 true => tf("lng_action_gift_offer_you", &[("cost", &cost), ("name", &gift)]),
@@ -457,7 +451,7 @@ pub fn line(content: &Content, scene: &Scene) -> Option<String> {
             }
         }
         Content::MessageUpgradedGiftPurchaseOfferRejected(m) => {
-            let gift = format!("{} #{}", m.gift.title, m.gift.number);
+            let gift = crate::gifts::name(&m.gift);
             let cost = worth(&m.price);
             match (m.was_expired, out) {
                 (true, true) => t("lng_action_gift_offer_state_expired").into(),

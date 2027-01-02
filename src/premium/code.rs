@@ -13,16 +13,16 @@ use crate::{
     settings::{account::explain, window::note_link},
     stars::{
         ledger::Cell,
-        sheet::{Bill, Verdict, cross, verdict},
+        sheet::{Bill, Paying, cross},
     },
-    telegram::{
-        model::{self, Message, Press},
-        written::Written,
-    },
-    ui::{RowContext, Rustgram, key_stop},
+    telegram::{model, written::Written},
+    ui::Rustgram,
 };
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
-use tdlib_rs::{enums, functions, types};
+use tdlib_rs::{
+    enums, functions,
+    types::{self, Error},
+};
 
 /// What a code is for
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,42 +91,10 @@ impl Gift {
     }
 }
 
-/// PremiumGift::title and subtitle: what a message with a code says. `from`
-/// tells whether it is from a giveaway, and whether nobody has got it.
-pub fn words(channel: &str, from: (bool, bool), months: i64, days: i64) -> String {
-    let (title, about, lasts) = match from {
-        (_, true) => ("lng_prize_unclaimed_title", "lng_prize_unclaimed_about", "lng_prize_unclaimed_duration"),
-        (true, _) => ("lng_prize_title", "lng_prize_about", "lng_prize_duration"),
-        _ => ("lng_prize_title", "lng_prize_gift_about", "lng_prize_gift_duration"),
-    };
-    let lasts = say(lasts, &[("duration", &lasting(months, days))]);
-    let about = if channel.is_empty() { String::new() } else { say(about, &[("channel", &channel)]) + "\n\n" };
-    format!("{}\n{about}{lasts}", t(title)).replace("**", "")
-}
-
-/// The button on the plate of such a message
-pub fn open_button(message: &Message, context: &RowContext) -> Option<impl IntoElement + use<>> {
-    let button = message.buttons.iter().flatten().find(|button| matches!(button.press, Press::Code(_)))?;
-    let (view, chat, id, press) = (context.view.clone(), context.chat, message.id, button.press.clone());
-    Some(
-        // msgServiceGiftBoxButtonHeight
-        div().flex().justify_center().child(
-            key_stop(div().id(("code-open", id as u64)).cursor_pointer(), "msgServiceBgSelected")
-                .my(px(8.))
-                .h(px(32.))
-                .px(px(18.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(c("msgServiceBgSelected"))
-                .child(button.text.clone())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let press = press.clone();
-                    let _ = view.update(cx, |this, cx| this.press_button(chat, id, press, window, cx));
-                }),
-        ),
-    )
+/// Whether Telegram does not know such a code, or its time is over. Anything
+/// else says nothing about the code itself.
+fn expired(error: &Error) -> bool {
+    matches!(error.message.as_str(), "GIFT_SLUG_EXPIRED" | "GIFT_SLUG_INVALID" | "Invalid gift code specified")
 }
 
 /// PREMIUM_SUB_ACTIVE_UNTIL_: the user has Premium until this moment, and may
@@ -154,10 +122,7 @@ impl Rustgram {
                 }
                 Err(error) => {
                     eprintln!("TDLib: {} {}", error.code, error.message);
-                    let text = match verdict(&error, true) {
-                        Verdict::Unknown => explain(&error.message),
-                        _ => t("lng_gift_link_expired").into(),
-                    };
+                    let text = if expired(&error) { t("lng_gift_link_expired").into() } else { explain(&error.message) };
                     this.notify_user(text, cx)
                 }
             });
@@ -177,8 +142,16 @@ impl Rustgram {
             };
         };
         let slug = gift.slug;
-        // PLACE OF PAYMENT: the code is spent on this account.
-        let request = functions::apply_premium_gift_code(slug.clone(), client);
+        // Its box may be open in another window too.
+        let Some(paying) = Paying::of(client, format!("gift code {slug}")) else {
+            return self.star_tell(serial, t("own_star_no_answer").into(), cx);
+        };
+        let code = slug.clone();
+        let request = async move {
+            let _paying = paying;
+            // PLACE OF PAYMENT: the code is spent on this account.
+            functions::apply_premium_gift_code(code, client).await
+        };
         self.star_wait(serial, request, window, cx, move |this, answer, _, cx| match answer {
             Ok(_) => this.premium_code_used(serial, model::now(), cx),
             Err(error) => {
@@ -313,12 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn a_message_tells_where_its_code_is_from() {
-        let all = [(true, false), (true, true), (false, false)].map(|from| words("News", from, 6, 0));
-        for text in &all {
-            assert!(text.contains("News") && text.contains(&lasting(6, 0)) && !text.contains(['{', '*']), "{text}");
-        }
-        assert!(all[0] != all[1] && all[0] != all[2]);
+    fn only_telegram_says_that_a_code_has_expired() {
+        let error = |code, message: &str| Error { code, message: message.into() };
+        assert!(expired(&error(400, "GIFT_SLUG_EXPIRED")) && expired(&error(400, "Invalid gift code specified")));
+        assert!(!expired(&error(500, "Request aborted")) && !expired(&error(429, "Too Many Requests: retry after 5")));
     }
 
     #[test]

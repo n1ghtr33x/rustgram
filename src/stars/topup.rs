@@ -11,7 +11,9 @@ use super::{
 use crate::{
     bots::pay::price,
     kit::{
-        anim, emoji,
+        anim,
+        boxes::Dialog,
+        emoji,
         field::search,
         input::TextInput,
         lang::{t, tf, tn},
@@ -40,6 +42,8 @@ pub enum Why {
     Message(String),
     Messages,
     Media,
+    /// A gift, or something that is done with one
+    Gift,
     /// A post that is suggested to this channel
     Suggest(String),
 }
@@ -54,7 +58,7 @@ impl Why {
             Self::Message(name) => named("lng_credits_small_balance_for_message", "user", name),
             Self::Suggest(name) => named("lng_credits_small_balance_for_suggest", "channel", name),
             Self::Messages => t("lng_credits_small_balance_for_messages").into(),
-            Self::Own | Self::Media => t("lng_credits_small_balance_fallback").into(),
+            Self::Own | Self::Media | Self::Gift => t("lng_credits_small_balance_fallback").into(),
         }
     }
 }
@@ -177,8 +181,12 @@ impl Rustgram {
     }
 
     /// Asks Telegram for the invoice of a package. This pays nothing yet: the
-    /// form comes with the sum on its button.
-    fn star_buy(&mut self, pack: Pack, friend: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+    /// form comes with the sum on its button. A box that is closed meanwhile,
+    /// maybe to choose another friend, does not get it.
+    fn star_buy(&mut self, serial: u64, pack: Pack, friend: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.star_bill(serial).is_none_or(|bill| bill.busy.is_some()) {
+            return;
+        }
         let Pack { stars, currency, amount, .. } = pack;
         let purpose = match friend {
             None => TelegramPaymentPurpose::Stars(types::TelegramPaymentPurposeStars {
@@ -194,15 +202,26 @@ impl Rustgram {
                 star_count: stars,
             }),
         };
-        self.load_bill(InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }), None, window, cx);
+        self.raffle_new_bill(serial, InputInvoice::Telegram(types::InputInvoiceTelegram { purpose }), window, cx);
     }
 
     /// A package was paid for. The box with the packages has done its work,
     /// and what the stars were bought for waits under it for another press.
-    pub fn star_packed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `from` is that box: another one may have been opened since then.
+    pub fn star_packed(&mut self, from: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.star_reread(cx);
-        let open = |bill: &Bill| matches!(bill.page, Page::TopUp(_) | Page::Friends(_));
-        self.close_box(|dialog| matches!(dialog, crate::kit::boxes::Dialog::Pay(bill) if open(bill)), window, cx);
+        if self.star_bill(from).is_none() {
+            return;
+        }
+        let done = |dialog: &Dialog| matches!(dialog, Dialog::Pay(bill) if match bill.page {
+            Page::TopUp(_) => bill.serial == from,
+            // Where the friend was chosen
+            Page::Friends(_) => bill.serial < from,
+            _ => false,
+        });
+        while self.open_box(|dialog| done(dialog).then_some(dialog)).is_some() {
+            self.close_box(done, window, cx);
+        }
     }
 
     pub fn topup_box(&self, bill: &Bill, topup: &TopUp, cx: &mut Context<Self>) -> Div {
@@ -228,7 +247,7 @@ impl Rustgram {
                     .child(centered(emoji::rich(&topup.why.words())))
             }
         };
-        let list = div().id("star-packs").max_h(px(330.)).overflow_y_scroll();
+        let list = div().id("star-packs").max_h(px(crate::ui::list_room(300., 330.))).overflow_y_scroll();
         let list = match (&topup.packs, &topup.failed) {
             (_, Some(failed)) => list.child(centered(failed.clone()).text_color(c("attentionButtonFg")).py(px(20.))),
             (None, _) => {
@@ -253,7 +272,7 @@ impl Rustgram {
                                 .child(label),
                         )
                         .child(div().text_color(c("windowSubTextFg")).child(price(pack.amount, &pack.currency)))
-                        .on_click(cx.listener(move |this, _, window, cx| this.star_buy(pack.clone(), friend, window, cx)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.star_buy(serial, pack.clone(), friend, window, cx)))
                 }))
                 .when(more, |el| {
                     let more = plain_row("star-packs-more").text_color(c("lightButtonFg"));
@@ -280,6 +299,21 @@ impl Rustgram {
 
     /// Contacts, of which one gets the stars
     pub fn friends_box(&self, bill: &Bill, query: &Entity<TextInput>, cx: &mut Context<Self>) -> Div {
+        self.star_people(bill, t("lng_credits_gift_title"), query, None, |this, _, id, window, cx| this.star_gift(id, window, cx), cx)
+    }
+
+    /// The same for everything else that is meant for somebody. With `own`
+    /// the user is at the top, and that is said of them.
+    pub fn star_people(
+        &self,
+        bill: &Bill,
+        name: &'static str,
+        query: &Entity<TextInput>,
+        own: Option<&str>,
+        pick: fn(&mut Self, u64, i64, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let serial = bill.serial;
         let typed = query.read(cx).text().trim().to_lowercase();
         let mut found: Vec<_> = self
             .people
@@ -289,14 +323,15 @@ impl Rustgram {
             .collect();
         found.sort_by_key(|(_, person)| person.name.to_lowercase());
         // ponytail: the first two hundred; the field above narrows them
-        let rows = found.into_iter().take(200).map(|(id, person)| {
-            let id = *id;
+        let row = |id: i64, person: &crate::people::profile::Person, status: String| {
             let face = avatar(id, &person.name, self.files.get(&person.photo), 42.);
-            person_row(format!("star-friend-{id}"), face, &person.name, person.status.clone())
-                .on_click(cx.listener(move |this, _, window, cx| this.star_gift(id, window, cx)))
-        });
-        let list = div().id("star-friends").h(px(380.)).overflow_y_scroll().children(rows);
-        self.star_plain(bill, t("lng_credits_gift_title"), cx)
+            person_row(format!("star-friend-{id}"), face, &person.name, status)
+                .on_click(cx.listener(move |this, _, window, cx| pick(this, serial, id, window, cx)))
+        };
+        let own = own.filter(|_| typed.is_empty()).zip(self.people.get(&self.me)).map(|(words, me)| row(self.me, me, words.into()));
+        let rows: Vec<_> = found.into_iter().take(200).map(|(id, person)| row(*id, person, person.status.clone())).collect();
+        let list = div().id("star-friends").h(px(380.)).overflow_y_scroll().children(own).children(rows);
+        self.star_plain(bill, name, cx)
             .child(search(query))
             .child(scroll::scrolled("star-friends-scroll", list, |bar| bar.solid()))
     }

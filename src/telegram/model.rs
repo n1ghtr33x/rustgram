@@ -225,8 +225,6 @@ pub enum ButtonLook {
 pub enum Press {
     /// Like `Callback`, but the password has to be entered
     Secret(String),
-    /// Shows what this gift code gives
-    Code(String),
     Url(String),
     /// Opens a site and may sign the user in there.
     Login { url: String, button: i64 },
@@ -363,6 +361,8 @@ pub struct Message {
     pub card: Option<Card>,
     /// The photos and videos that cost stars; the first one is `media` too.
     pub paid: Option<crate::stars::post::Paid>,
+    /// A gift, shown as a card under the words
+    pub gift: Option<crate::gifts::Told>,
     /// Links and formatting of `text`
     pub entities: Vec<Entity>,
     pub buttons: Vec<Vec<Button>>,

@@ -142,14 +142,14 @@ impl State {
 }
 
 /// Whoever a sum belongs to, as TDLib wants it
-fn sender(id: i64, is_person: bool) -> MessageSender {
+pub fn sender(id: i64, is_person: bool) -> MessageSender {
     match is_person {
         true => MessageSender::User(types::MessageSenderUser { user_id: id }),
         false => MessageSender::Chat(types::MessageSenderChat { chat_id: id }),
     }
 }
 
-fn sender_id(sender: &MessageSender) -> i64 {
+pub fn sender_id(sender: &MessageSender) -> i64 {
     match sender {
         MessageSender::User(user) => user.user_id,
         MessageSender::Chat(chat) => chat.chat_id,
@@ -188,6 +188,7 @@ impl Rustgram {
                 let (id, full) = (user.user_id, user.user_full_info);
                 self.stars.payers.insert(id, full.incoming_paid_message_star_count);
                 self.stars.fees.insert(id, full.outgoing_paid_message_star_count);
+                self.gift_note_full(id, &full);
             }
             _ => return,
         }
