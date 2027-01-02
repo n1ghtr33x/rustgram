@@ -57,7 +57,11 @@ fn button(key: (&'static str, i64), words: &str, back: Hsla, ink: Hsla) -> State
 fn usual(message: &Message, texts: words::Card, context: &RowContext, wide: impl Fn(&str) -> f32) -> Div {
     let big = matches!(
         message.gift.as_ref().map(|told| &*told.content),
-        Some(MessageContent::MessageGift(_) | MessageContent::MessageGiftedTon(_))
+        Some(
+            MessageContent::MessageGift(_)
+                | MessageContent::MessageGiftedTon(_)
+                | MessageContent::MessageUpgradedGiftPurchaseOffer(_)
+        )
     );
     // msgServiceStarGiftStickerTop and Size, msgServiceGiftBoxStickerTop and Size
     let (top, side) = if big { (24., 100.) } else { (-19., 140.) };
