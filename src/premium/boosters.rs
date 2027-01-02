@@ -125,7 +125,11 @@ impl Rustgram {
         let mut page = Boosters { chat, ..Boosters::default() };
         let Some(client) = self.client() else {
             page.make_up();
-            page.status = Some(self.boost_example(chat));
+            let prize = |prize, winner_count, boost_count| types::PrepaidGiveaway { id: 1, winner_count, prize, boost_count, payment_date: 0 };
+            let premium = enums::GiveawayPrize::Premium(types::GiveawayPrizePremium { month_count: 6 });
+            let stars = enums::GiveawayPrize::Stars(types::GiveawayPrizeStars { star_count: 10_000 });
+            let prepaid_giveaways = vec![prize(premium, 10, 40), prize(stars, 5, 50)];
+            page.status = Some(types::ChatBoostStatus { prepaid_giveaways, ..self.boost_example(chat) });
             return self.premium_open(Sheet::Boosters(page), window, cx);
         };
         let serial = self.star_open(Page::Premium(Box::new(Sheet::Boosters(page))), window, cx);
@@ -228,7 +232,8 @@ impl Rustgram {
             ]);
         }
         // FillGetBoostsButton
-        if self.chat(page.chat).is_some_and(|chat| chat.power.owner || chat.power.post || group) {
+        let runs = self.chat(page.chat).is_some_and(|chat| chat.power.owner || chat.power.post || group);
+        if runs || self.client().is_none() {
             let chat = page.chat;
             let about = if group { "lng_boosts_get_boosts_subtext_group" } else { "lng_boosts_get_boosts_subtext" };
             let sign = icon("settings_gift", c("lightButtonFg"), pixels());

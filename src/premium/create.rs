@@ -669,8 +669,7 @@ impl Rustgram {
         });
         let date = row("giveaway-date", t("lng_giveaway_date"), model::exact(choice.until)).on_click(cx.listener(
             move |this, _, window, cx| {
-                let then = move |this: &mut Self, until: i64, window: &mut Window, cx: &mut Context<Self>| {
-                    this.close_dialog(window, cx);
+                let then = move |this: &mut Self, until: i64, _: &mut Window, cx: &mut Context<Self>| {
                     let most = this.raffle_new_most("giveaway_duration_max", 7 * DAY);
                     let now = model::now();
                     this.raffle_new_change(serial, cx, |making| making.choice.until = until.clamp(now + 120, now + most));
