@@ -1,9 +1,12 @@
 //! The company of the example
 
-use super::{auto::{Auto, When}, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
+use super::{auto::{Auto, When}, bots::Bot, hours::DAY, recipients::{Chats, Who}, replies::made_up_item};
 use crate::ui::Rustgram;
 use gpui::Context;
 use tdlib_rs::types;
+
+/// The bot of the company
+const HELPER: i64 = 130;
 
 impl Rustgram {
     /// `--premium=tg://settings/business/hours` and the like open its pages.
@@ -54,5 +57,22 @@ impl Rustgram {
             link("example0", "Вывеска", "Сколько стоит ремонт?", 42),
         ];
         self.business_links_told(links, cx);
+        // Somebody to be found as «shop_helper_bot» and to manage one chat; the
+        // other bot of the example cannot do that.
+        let helper = crate::people::profile::Person {
+            name: "Помощник магазина".into(),
+            username: "shop_helper_bot".into(),
+            bot: true,
+            ..Default::default()
+        };
+        self.people.insert(HELPER, helper);
+        self.business_knows(super::Area::Bots, super::Form::Bot(Bot::nobody()), cx);
+        let bar = types::BusinessBotManageBar {
+            bot_user_id: HELPER,
+            manage_url: "https://example.com/manage".into(),
+            is_bot_paused: false,
+            can_bot_reply: true,
+        };
+        self.business_bar_told(13, Some(bar), cx);
     }
 }

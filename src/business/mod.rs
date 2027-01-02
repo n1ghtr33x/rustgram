@@ -8,6 +8,7 @@
 //! when it is left.
 
 mod auto;
+mod bots;
 mod demo;
 mod hours;
 mod intro;
@@ -20,9 +21,9 @@ mod stickers;
 use crate::{
     kit::{
         anim,
-        boxes::{Dialog, label},
+        boxes::{Dialog, label, label_rich},
         input::{InputEvent, TextInput},
-        lang::{say, t},
+        lang::{say, t, tf},
         theme::c,
     },
     premium::{cover, draw, feature_line, premium_button},
@@ -30,6 +31,7 @@ use crate::{
     ui::{Rustgram, active_button},
 };
 use auto::Auto;
+use bots::Bot;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, ListState, ScrollHandle, Stateful, Window, div,
     prelude::*, px,
@@ -55,6 +57,7 @@ pub enum Area {
     Place,
     Links,
     Intro,
+    Bots,
 }
 
 impl Area {
@@ -68,12 +71,13 @@ impl Area {
             Self::Place => "lng_location_title",
             Self::Links => "lng_chat_links_title",
             Self::Intro => "lng_chat_intro_title",
+            Self::Bots => "lng_chat_automation_title",
         })
     }
 
-    /// Only the list itself can be looked at without Premium.
+    /// Everybody may have a bot; the rest is for Premium only.
     pub fn needs_premium(self) -> bool {
-        self != Self::Home
+        !matches!(self, Self::Home | Self::Bots)
     }
 
     pub fn up(self) -> Option<Self> {
@@ -91,6 +95,7 @@ impl Area {
 #[derive(Clone, Debug)]
 enum Form {
     Auto(Auto),
+    Bot(Bot),
     Hours(Hours),
     Intro(Intro),
     Place(Place),
@@ -102,6 +107,7 @@ impl Form {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Auto(a), Self::Auto(b)) => a.same(b),
+            (Self::Bot(a), Self::Bot(b)) => a.wire() == b.wire(),
             (Self::Hours(a), Self::Hours(b)) => a.wire() == b.wire(),
             (Self::Intro(a), Self::Intro(b)) => a.wire() == b.wire(),
             (Self::Place(a), Self::Place(b)) => a.wire() == b.wire() && a.wrong() == b.wrong(),
@@ -146,6 +152,7 @@ pub struct State {
     zones: Vec<types::TimeZone>,
     pub replies: replies::Replies,
     links: links::Links,
+    bars: bots::Bars,
 }
 
 /// What a menu over the pages is about
@@ -165,6 +172,10 @@ pub enum Ask {
     /// Whether what was changed is thrown away, and the page that is next. No
     /// page closes the settings.
     Leave(Option<Page>),
+    /// The same where a bot was found and not added
+    LeaveBot(Option<Page>),
+    /// What a right that was given means
+    Warned(String),
     Day { day: usize, spans: Vec<hours::Span> },
     Time(Time),
     Zone { scroll: ScrollHandle },
@@ -241,6 +252,7 @@ impl Rustgram {
         match area {
             Area::Hours => self.business_zones(cx),
             Area::Links => self.business_want_links(cx),
+            Area::Bots => self.business_want_bot(cx),
             Area::Intro => self.want_greeting_stickers(cx),
             Area::Reply(_) => self.business_reply_begin(cx),
             _ => {}
@@ -271,6 +283,12 @@ impl Rustgram {
         known.insert(Area::Hours, Form::Hours(Hours::read(info.and_then(|info| info.opening_hours.as_ref()))));
         known.insert(Area::Place, Form::Place(Place::read(info.and_then(|info| info.location.as_ref()))));
         known.insert(Area::Intro, Form::Intro(Intro::read(info.and_then(|info| info.start_page.as_ref()))));
+        self.business_begin(cx);
+    }
+
+    /// What Telegram has for one page that it tells of apart
+    fn business_knows(&mut self, area: Area, form: Form, cx: &mut Context<Self>) {
+        self.business.known.insert(area, form);
         self.business_begin(cx);
     }
 
@@ -340,6 +358,16 @@ impl Rustgram {
         };
         match form {
             Form::Auto(_) | Form::Hours(_) => Vec::new(),
+            Form::Bot(_) => {
+                let field = cx.new(|cx| TextInput::new(t("lng_chatbots_placeholder"), cx));
+                cx.subscribe(&field, |this, field, event, cx| {
+                    if matches!(event, InputEvent::Changed) {
+                        this.business_bot_typed(field.read(cx).text().to_string(), cx);
+                    }
+                })
+                .detach();
+                vec![field]
+            }
             Form::Intro(intro) => vec![
                 field(t("lng_chat_intro_enter_title"), &intro.title, |form, text| {
                     if let Form::Intro(intro) = form {
@@ -380,6 +408,7 @@ impl Rustgram {
     fn business_wrong(&self, form: &Form) -> Option<String> {
         match form {
             Form::Auto(auto) => auto.wrong(self.business_reply_count(auto.kind().name())).map(Into::into),
+            Form::Bot(bot) => bot.wrong().map(Into::into),
             Form::Hours(_) => None,
             Form::Intro(intro) => intro.wrong(self.business_intro_most()),
             Form::Place(place) => place.wrong(),
@@ -391,6 +420,11 @@ impl Rustgram {
         let Some(draft) = self.business.draft.clone().filter(|draft| !draft.busy && draft.is_changed()) else { return };
         let wrong = self.business_wrong(&draft.now);
         let (area, sent) = (draft.area, draft.now);
+        // Who is let go when nobody is connected any more
+        let old = match draft.first {
+            Form::Bot(bot) => bot.user.unwrap_or(0),
+            _ => 0,
+        };
         let Some(draft) = &mut self.business.draft else { return };
         draft.error = wrong;
         if draft.error.is_some() {
@@ -411,6 +445,10 @@ impl Rustgram {
                 Form::Auto(auto) => {
                     functions::set_business_greeting_message_settings(auto.greeting_wire(shortcut), client).await
                 }
+                Form::Bot(bot) => match bot.wire() {
+                    Some(bot) => functions::set_business_connected_bot(bot, client).await,
+                    None => functions::delete_business_connected_bot(old, client).await,
+                },
                 Form::Hours(hours) => functions::set_business_opening_hours(hours.wire(), client).await,
                 Form::Intro(intro) => functions::set_business_start_page(intro.wire(), client).await,
                 Form::Place(place) => functions::set_business_location(place.wire(), client).await,
@@ -432,8 +470,14 @@ impl Rustgram {
     ) {
         let open = self.business_area() == Some(area);
         if result.is_ok() {
-            self.business.known.insert(area, sent.clone());
-            self.notify_user(t("own_saved").into(), cx);
+            let old = self.business.known.insert(area, sent.clone());
+            let words = match (&sent, old) {
+                (Form::Bot(Bot { user: Some(bot), .. }), Some(Form::Bot(old))) if old.user != Some(*bot) => {
+                    tf("lng_chatbots_added_success", &[("bot", &self.business_name(*bot))])
+                }
+                _ => t("own_saved").into(),
+            };
+            self.notify_user(words, cx);
         }
         let draft = self.business.draft.as_mut().filter(|draft| draft.area == area);
         match result {
@@ -453,6 +497,9 @@ impl Rustgram {
                 }
                 // Nobody knows what has come through before the line broke.
                 self.business_read(cx);
+                if area == Area::Bots {
+                    self.business_want_bot(cx);
+                }
             }
         }
         cx.notify();
@@ -461,15 +508,15 @@ impl Rustgram {
     /// Asks before changes are left behind; `to` is the page that is next.
     /// Says whether the settings have to stay as they are until the answer.
     pub fn business_stays(&mut self, to: Option<Page>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let stays = self.settings.is_some()
-            && self.business.draft.as_ref().is_some_and(|draft| {
-                let covered = matches!(to, Some(Page::Business(area)) if draft.covers(area));
-                !covered && draft.is_changed()
-            });
-        if stays {
-            self.ask(Dialog::Business(Box::new(Ask::Leave(to))), window, cx);
-        }
-        stays
+        let Some(draft) = self.business.draft.as_ref().filter(|_| self.settings.is_some()) else { return false };
+        let ask = match &draft.now {
+            _ if matches!(to, Some(Page::Business(area)) if draft.covers(area)) => return false,
+            _ if draft.is_changed() => Ask::Leave(to),
+            Form::Bot(bot) if bot.is_left_out() => Ask::LeaveBot(to),
+            _ => return false,
+        };
+        self.ask(Dialog::Business(Box::new(ask)), window, cx);
+        true
     }
 
     fn business_left(&mut self, to: Option<Page>, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,6 +544,7 @@ impl Rustgram {
             // The page tells how many messages there are.
             Form::Auto(_) if !self.business.replies.are_known() && self.client().is_some() => self.business_waiting(area, cx),
             Form::Auto(auto) => self.business_auto_page(auto, cx),
+            Form::Bot(bot) => self.business_bot_page(draft, bot, cx),
             Form::Hours(hours) => self.business_hours_page(hours, cx),
             Form::Intro(intro) => self.business_intro_page(draft, intro, cx),
             Form::Place(place) => self.business_place_page(draft, place, cx),
@@ -523,7 +571,7 @@ impl Rustgram {
         let on = self.may_have_status();
         let about = t(if on { "lng_business_unlocked" } else { "lng_business_about" });
         let mut rows = vec![cover(t("lng_business_title"), about).into_any_element()];
-        const ROWS: [(&str, Area, &str, &str, &str); 7] = [
+        const ROWS: [(&str, Area, &str, &str, &str); 8] = [
             (
                 "business-greeting",
                 Area::Hello,
@@ -572,6 +620,13 @@ impl Rustgram {
                 "settings_business_intro",
                 "lng_business_subtitle_chat_intro",
                 "lng_business_about_chat_intro",
+            ),
+            (
+                "business-bots",
+                Area::Bots,
+                "settings_business_chatbots",
+                "lng_business_subtitle_chatbots",
+                "lng_business_about_chatbots",
             ),
         ];
         for (at, (id, area, sign, title, about)) in ROWS.into_iter().enumerate() {
@@ -640,6 +695,13 @@ impl Rustgram {
                 t("own_business_leave"),
                 "attentionButtonFg",
             ),
+            Ask::LeaveBot(_) => (
+                t("lng_chatbots_leave_without_added_title"),
+                label(t("lng_chatbots_leave_without_added_text")),
+                t("lng_box_leave"),
+                "attentionButtonFg",
+            ),
+            Ask::Warned(words) => (t("lng_chatbots_warning_title"), label_rich(words), "", usual),
             Ask::Day { day, spans } => (hours::day_title(*day), self.business_day_box(spans, cx), save, usual),
             Ask::Time(time) => ("", self.business_time_box(time, cx), save, usual),
             Ask::Zone { scroll } => (t("lng_hours_time_zone_title"), self.business_zone_box(scroll, cx), "", usual),
@@ -674,12 +736,13 @@ impl Rustgram {
     pub fn business_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.business_ask() else { return };
         match ask {
-            Ask::Leave(to) => {
+            Ask::Leave(to) | Ask::LeaveBot(to) => {
                 let to = *to;
                 self.business_left(to, window, cx)
             }
             Ask::Day { .. } => self.business_day_chosen(window, cx),
             Ask::Time(_) => self.business_time_chosen(window, cx),
+            Ask::Warned(_) => self.close_dialog(window, cx),
             Ask::Zone { .. } | Ask::Period | Ask::Stickers { .. } => {}
             Ask::People(_) => self.business_chosen(window, cx),
             Ask::Name { .. } => self.business_named(window, cx),

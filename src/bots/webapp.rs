@@ -733,7 +733,7 @@ impl Rustgram {
 }
 
 /// Whose name it is, unless it is a group or a channel
-pub(super) async fn named_user(name: String, client: i32) -> Option<i64> {
+pub async fn named_user(name: String, client: i32) -> Option<i64> {
     match functions::search_public_chat(name, client).await {
         Ok(enums::Chat::Chat(types::Chat { r#type: enums::ChatType::Private(person), .. })) => Some(person.user_id),
         _ => None,

@@ -137,6 +137,7 @@ impl Rustgram {
     fn business_who(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Who)) {
         self.business_edit(cx, |form| match form {
             Form::Auto(auto) => change(&mut auto.who),
+            Form::Bot(bot) => change(&mut bot.who),
             _ => {}
         });
     }
@@ -144,6 +145,7 @@ impl Rustgram {
     fn business_choose(&mut self, include: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (who, bot) = match &self.business.draft {
             Some(Draft { now: Form::Auto(auto), .. }) => (&auto.who, false),
+            Some(Draft { now: Form::Bot(bot), .. }) => (&bot.who, true),
             _ => return,
         };
         let chosen = if include { who.included.clone() } else { who.excluded.clone() };

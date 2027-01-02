@@ -88,6 +88,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("business-replies", "быстрые ответы шаблоны команды quick replies templates shortcuts"),
     ("business-links", "ссылка на чат переходы qr chat link clicks"),
     ("business-intro", "вступление начальная страница пустой чат стикер start page intro empty chat"),
+    ("business-bots", "чат-бот автоматизация автоответчик chatbot automation bot"),
     ("business-hours", "расписание график открыто закрыто часовой пояс schedule open closed time zone"),
     ("business-location", "адрес карта место address map place"),
     ("settings-system", "продвинутые автозапуск трей advanced system startup tray windows"),
