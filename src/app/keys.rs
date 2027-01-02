@@ -1209,7 +1209,10 @@ impl Rustgram {
         let in_chat = chat.is_some() && !self.search.focus_handle(cx).is_focused(window);
         let cursor = cx.global::<Keys>().cursor.filter(|id| self.chat(*id).is_some());
         match command {
-            Search if self.profile_leads(window) => return self.profile_search(window, cx),
+            // What the profile has nothing to search in leaves the key to the
+            // chat, unless it covers it.
+            Search if self.profile_leads(window) && self.profile_search(window, cx) => {}
+            Search if self.profile.is_some() && self.sections.hides => return false,
             Search => match self.selected {
                 Some(_) => self.open_finder(window, cx),
                 // Without a chat the field above the list searches: the
