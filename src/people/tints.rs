@@ -1,13 +1,11 @@
 //! The colour behind the photo in a profile, which people choose for themselves.
 
-use crate::kit::lang::t;
-use crate::{kit::theme::c, ui::Rustgram};
+use crate::kit::theme::night;
 use gpui::{
-    Background, Context, Div, Hsla, Window, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb,
+    Background, Hsla, linear_color_stop, linear_gradient, rgb,
 };
 use std::{collections::BTreeMap, sync::RwLock};
-use tdlib_rs::{functions, types};
+use tdlib_rs::types;
 
 /// From the top to the bottom
 type Tint = (Hsla, Hsla);
@@ -32,12 +30,6 @@ pub fn learn(colors: &[types::ProfileAccentColor]) {
     *TINTS.write().unwrap() = known.collect();
 }
 
-/// Whether the theme is one of the night. A test of `kit/theme.rs` holds
-/// `Theme::is_dark` to this.
-fn night() -> bool {
-    c("windowBg").l < 0.5
-}
-
 /// Notes the colour of a person or chat; a negative one means none.
 pub fn wear(id: i64, color: i32) {
     let mut worn = WORN.write().unwrap();
@@ -48,7 +40,7 @@ pub fn wear(id: i64, color: i32) {
     }
 }
 
-fn worn(id: i64) -> Option<i32> {
+pub fn worn(id: i64) -> Option<i32> {
     WORN.read().unwrap().get(&id).copied()
 }
 
@@ -58,7 +50,12 @@ fn fill((from, to): Tint) -> Background {
 
 /// What is drawn behind the photo, if a colour was chosen
 pub fn behind(id: i64) -> Option<Background> {
-    TINTS.read().unwrap().get(&worn(id)?).map(|tint| fill(tint[night() as usize]))
+    fill_of(worn(id)?)
+}
+
+/// What one of the colours looks like
+pub fn fill_of(color: i32) -> Option<Background> {
+    TINTS.read().unwrap().get(&color).map(|tint| fill(tint[night() as usize]))
 }
 
 pub fn make_up(friend: i64) {
@@ -71,54 +68,6 @@ pub fn make_up(friend: i64) {
     let known = pairs.map(|(id, tints)| (id, tints.map(|(from, to)| (rgb(from).into(), rgb(to).into()))));
     *TINTS.write().unwrap() = known.into_iter().collect();
     wear(friend, 2);
-}
-
-impl Rustgram {
-    /// The colours to choose from, in the box about the colour of the name
-    pub fn tints_part(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let night = self.layout.themes.theme().is_dark() as usize;
-        let tints: Vec<_> = TINTS.read().unwrap().iter().map(|(id, tint)| (*id, tint[night])).collect();
-        if tints.is_empty() {
-            return None;
-        }
-        let now = worn(self.me).unwrap_or(-1);
-        let circle = |id: i32, tint: Option<Tint>, cx: &mut Context<Self>| {
-            let inside = div().size_full().rounded_full().flex().items_center().justify_center();
-            div()
-                .id(("tint", (id + 1) as usize))
-                .size(px(34.))
-                .rounded_full()
-                .p(px(3.))
-                .border_2()
-                .border_color(c(if now == id { "windowBgActive" } else { "boxBg" }))
-                .cursor_pointer()
-                .child(match tint {
-                    Some(tint) => inside.bg(fill(tint)),
-                    None => inside.bg(c("windowBgOver")).child("—"),
-                })
-                .on_click(cx.listener(move |this, _, window, cx| this.put_tint(id, window, cx)))
-        };
-        let mut circles = vec![circle(-1, None, cx)];
-        circles.extend(tints.into_iter().map(|(id, tint)| circle(id, Some(tint), cx)));
-        let note = t("own_the_profile_color_behind");
-        Some(
-            div()
-                .mt(px(20.))
-                .child(note)
-                .child(div().mt(px(12.)).flex().flex_wrap().gap(px(5.)).children(circles)),
-        )
-    }
-
-    fn put_tint(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_dialog(window, cx);
-        let Some(client) = self.client() else {
-            wear(self.me, id);
-            return cx.notify();
-        };
-        // The new colour comes back with an update.
-        let request = functions::set_profile_accent_color(id, self.own_backdrop, client);
-        self.attempt(t("own_could_not_change_the_profile"), cx, request);
-    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 pub mod boost;
 mod boosters;
 pub mod code;
+pub mod colors;
 pub mod demo;
 pub mod draw;
 pub mod giveaway;
@@ -40,6 +41,7 @@ pub enum Sheet {
     Raffle(giveaway::About),
     Boost(boost::Boosts),
     Boosters(boosters::Boosters),
+    Colors(colors::Colors),
 }
 
 /// GiftDuration: for how long Premium is given, by its months or its days
@@ -65,6 +67,8 @@ pub struct State {
     pub free: bool,
     /// The boosts of the user of the example
     pub slots: Vec<ChatBoostSlot>,
+    /// The colours and icons that were chosen in the example
+    pub looks: HashMap<i64, colors::Look>,
 }
 
 /// MakeLinkLabel with giveawayGiftCodeLink: a link, 42 high, that is copied
@@ -129,6 +133,7 @@ impl Rustgram {
             Sheet::Raffle(about) => self.raffle_box(bill, about, cx),
             Sheet::Boost(boosts) => self.boost_box(bill, boosts, cx),
             Sheet::Boosters(page) => self.boosters_box(bill, page, cx),
+            Sheet::Colors(colors) => self.colors_box(bill, colors, cx),
         }
     }
 
@@ -142,6 +147,7 @@ impl Rustgram {
             // Its buttons stand on the page.
             Sheet::Boosters(_) => {}
             Sheet::Boost(boosts) => self.premium_boost(serial, boosts, window, cx),
+            Sheet::Colors(colors) => self.premium_color(serial, colors, window, cx),
         }
     }
 

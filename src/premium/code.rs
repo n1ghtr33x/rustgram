@@ -275,7 +275,7 @@ impl Rustgram {
 /// What the example finds behind any code
 fn example(slug: String, me: i64, now: i64) -> Gift {
     let used = if slug.starts_with("used") { now - 7_200 } else { 0 };
-    Gift { slug, from: -3, to: me, prize: true, post: 1, months: 6, days: 0, made: now - 86_400, used }
+    Gift { slug, from: 9300, to: me, prize: true, post: 1, months: 6, days: 0, made: now - 86_400, used }
 }
 
 #[cfg(test)]

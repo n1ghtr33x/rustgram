@@ -465,7 +465,7 @@ impl Rustgram {
             )
             .child(div().mt(px(5.)).mb(px(6.)).px(px(18.)).flex().flex_wrap().justify_center().children(dots))
             .child(div().p(px(18.)).child(premium_button("feature-ok", words.into()).on_click(press)))
-            .child(crate::stars::sheet::cross(serial, cx))
+            .child(crate::stars::sheet::cross_of(serial, "premiumButtonFg", cx))
     }
 }
 

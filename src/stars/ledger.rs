@@ -948,7 +948,7 @@ impl Rustgram {
                     })),
                 Cell::Text(text) => value.child(emoji::text(&text)),
                 Cell::Peer(id) => {
-                    let name = self.chat_name(id);
+                    let name = self.name_seen(id);
                     let face = avatar(id, &name, self.star_photo(id).as_ref(), 18.);
                     let value = value.flex().items_center().gap(px(6.)).child(face);
                     let value = value.child(div().min_w_0().truncate().child(emoji::text(&name)));

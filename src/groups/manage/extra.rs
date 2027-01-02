@@ -28,6 +28,8 @@ pub struct Extra {
     pub letters: bool,
     /// Whether nothing can be copied or forwarded
     pub protected: bool,
+    /// Whether the posts of a channel are translated for everybody
+    pub translate: bool,
     pub reactions: Allowed,
     /// Whether posts can have reactions for stars
     pub may_paid: bool,
@@ -58,6 +60,7 @@ pub enum Rare {
     Hidden,
     Spam,
     Letters,
+    Translate,
 }
 
 impl Rustgram {
@@ -69,6 +72,7 @@ impl Rustgram {
                     Rare::Hidden => extra.hidden = on,
                     Rare::Spam => extra.spam = on,
                     Rare::Letters => extra.letters = on,
+                    Rare::Translate => extra.translate = on,
                 }
             }
             return cx.notify();
@@ -85,6 +89,7 @@ impl Rustgram {
                     functions::toggle_supergroup_has_aggressive_anti_spam_enabled(id, on, client).await?
                 }
                 Rare::Letters => functions::set_chat_direct_messages_group(chat, on, 0, client).await?,
+                Rare::Translate => functions::toggle_supergroup_has_automatic_translation(id, on, client).await?,
             }
             Ok(chat)
         });

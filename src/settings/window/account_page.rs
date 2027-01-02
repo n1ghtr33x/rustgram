@@ -513,10 +513,7 @@ impl Rustgram {
                 t("lng_settings_theme_name_color"),
                 if self.may_have_status() { t("lng_folder_archive_select") } else { t("own_premium_is_needed") }.into(),
             )
-            .on_click(cx.listener(|this, _, window, cx| match this.may_have_status() {
-                true => this.ask_color(window, cx),
-                false => this.premium_needed("peer_colors", t("lng_premium_summary_about_peer_colors").into(), cx),
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.ask_colors(None, window, cx)))
             .into_any_element(),
             row(
                 "account-channel",

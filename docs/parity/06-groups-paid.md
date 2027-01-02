@@ -78,7 +78,7 @@
 | Личные сообщения каналу: включение и цена | boxes/peers/edit_peer_info_box.cpp:1202 | groups/manage/pages.rs:227, groups/manage/extra.rs:87 | частично | цена всегда 0 звёзд (groups/manage/extra.rs:87) | S | платное |
 | Темы: включение и вид «вкладки или список» | boxes/peers/toggle_topics_box.cpp:61, boxes/peers/edit_peer_info_box.cpp:1246 | groups/manage/pages.rs:236, groups/manage/mod.rs:1013 | частично | нет выбора вида тем (вкладки/список) | S | редкое |
 | Создание и правка темы: название, значок | boxes/peers/edit_forum_topic_box.cpp:414 | chats/topic_box.rs:37, chats/topic_box.rs:158 | есть | – | – | повседневное |
-| Автоперевод записей канала | boxes/peers/edit_peer_info_box.cpp:1327 | — | нет | `toggleSupergroupHasAutomaticTranslation` не вызывается | S | платное |
+| Автоперевод записей канала | boxes/peers/edit_peer_info_box.cpp:1327 | groups/manage/pages.rs:264, premium/boost.rs:269 | есть | замка на строке до нужного уровня нет, уровень проверяется при нажатии; с Telegram не проверялось | – | платное |
 | Подписи записей и «показывать профили авторов» | boxes/peers/edit_peer_info_box.cpp:1387 | groups/manage/pages.rs:254 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | История для новых участников | boxes/peers/edit_peer_history_visibility_box.cpp:57 | groups/manage/pages.rs:232, groups/manage/extra.rs:64 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Реакции чата: все, выбранные, никакие | boxes/peers/edit_peer_reactions.cpp:720 | groups/manage/reactions.rs:116, groups/manage/reactions.rs:168, groups/manage/reactions.rs:268 | есть | с настоящим клиентом не проверялось, только в примере | – | повседневное |
@@ -99,7 +99,7 @@
 | Усиленная защита от спама | menu/menu_antispam_validator.cpp:70 | groups/manage/extra.rs:95, groups/manage/extra.rs:127, groups/journal/view.rs:458 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Набор стикеров группы | boxes/peers/edit_peer_info_box.cpp:906 | stickers/group_set.rs:29, groups/manage/pages.rs:295 | есть | – | – | редкое |
 | Набор эмодзи группы | boxes/peers/edit_peer_color_box.cpp:992 | — | нет | – | S | редкое |
-| Оформление канала: цвет имени и профиля, эмодзи-статус, обои | boxes/peers/edit_peer_color_box.cpp:2399, 879, 1961 | — | нет | есть только для своего аккаунта (people/looks.rs:18, people/tints.rs:67) | M | платное |
+| Оформление канала: цвет имени и профиля, эмодзи-статус, обои | boxes/peers/edit_peer_color_box.cpp:2399, 879, 1961 | premium/colors.rs:486, premium/colors.rs:390, groups/manage/pages.rs:259 | частично | нет набора эмодзи группы (boxes/peers/edit_peer_color_box.cpp:2001), строки «у группы N голосов» (1644) и статуса на время; обои не показаны в превью; эмодзи выбираются из сетки без поиска | S | платное |
 | Удалить группу или канал | boxes/peers/edit_peer_info_box.cpp:1816, 3043 | groups/manage/pages.rs:311, groups/manage/sure.rs:24 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Пригласительные ссылки: список | boxes/peers/edit_peer_invite_links.cpp:908 | groups/manage/links.rs:414, groups/manage/links.rs:242, groups/manage/links.rs:167 | есть | с настоящим клиентом не проверялось, только в примере | – | повседневное |
 | Создание и правка ссылки: срок, лимит, заявки, название | ui/boxes/edit_invite_link.cpp:99, 199, 247, 260 | groups/manage/links.rs:570, groups/manage/links.rs:645 | есть | с настоящим клиентом не проверялось, только в примере | – | повседневное |
@@ -134,8 +134,8 @@
 | Статистика истории | info/statistics/info_statistics_widget.cpp:104 | — | нет | `getStoryStatistics` не вызывается | S | редкое |
 | Последние записи со счётчиками | info/statistics/info_statistics_inner_widget.cpp:844 | groups/stats.rs:692 | есть | с настоящим клиентом не проверялось, только в примере | – | редкое |
 | Экспорт статистики в файл | info/statistics/info_statistics_export.cpp:70, statistics/statistics_xlsx.cpp:1 | groups/stats.rs:582, groups/sheet.rs:162 | есть | таблица проверена тестом; окно «Сохранить как» не открывалось | – | редкое |
-| Голоса: уровень, прогресс, отдать голос, ссылка | ui/boxes/boost_box.cpp:370, 455 | groups/boosts.rs:122, groups/boosts.rs:204 | частично | нет списка возможностей по уровням (180), окон «нужен Premium» и «уже отдан» (665, 706); голос с другого чата снимается молча (groups/boosts.rs:22) без окна выбора (boxes/peers/replace_boost_box.cpp:205) | M | платное |
-| Раздел голосов для админа: обзор, список, ссылка | info/channel_statistics/boosts/info_boosts_inner_widget.cpp:71, 511 | — | нет | `getChatBoosts` не вызывается | M | платное |
+| Голоса: уровень, прогресс, отдать голос, ссылка | ui/boxes/boost_box.cpp:370, 455 | premium/boost.rs:464, premium/boost.rs:353, premium/boost.rs:548 | есть | нет фейерверка после голоса; с Telegram не проверялось | – | платное |
+| Раздел голосов для админа: обзор, список, ссылка | info/channel_statistics/boosts/info_boosts_inner_widget.cpp:71, 511 | premium/boosters.rs:122, premium/boosters.rs:179 | частично | оплаченные розыгрыши только показаны и не запускаются; нет кнопки «Получить голоса через подарки» (см. строку ниже) и окна голоса за звёзды | S | платное |
 | Создание розыгрыша | info/channel_statistics/boosts/create_giveaway_box.cpp:200 | — | нет | – | L | платное |
 | Доходы канала: обзор, баланс, вывод, история | info/channel_statistics/earn/info_channel_earn_list.cpp:619, 824, 1020 | stars/earn.rs:172, stars/earn.rs:250, stars/earn.rs:404, stars/graph.rs:52, stars/ledger.rs:760 | частично | графики показывают весь срок сразу: нет полосы выбора отрезка под ними; вывод только через Fragment, вывода в кошелёк Telegram нет (кошелька нет в TDLib 1.8.61); на настоящем аккаунте не проверено | S | платное |
 | Отключение рекламы в канале | info/channel_statistics/earn/info_channel_earn_list.cpp:1386 | stars/earn.rs:446 | есть | – | – | платное |
@@ -259,18 +259,18 @@
 
 | Функция | Эталон | Rustgram | Статус | Чего не хватает | Объём | Группа |
 |---|---|---|---|---|---|---|
-| Страница Premium: функции, цены, подписка | settings/sections/settings_premium.cpp:273, 742, 1580 | — | нет | `getPremiumState`, `getPremiumFeatures` не вызываются | L | платное |
-| Показ функции Premium (карусель) | boxes/premium_preview_box.cpp:105, 1256 | — | нет | – | L | платное |
-| Окна лимитов: каналы, закрепы, ссылки, папки, подпись, файл, аккаунты | boxes/premium_limits_box.cpp:535, 573, 666, 987, 1060, 1140 | groups/manage/kind.rs:224, groups/manage/mod.rs:303, chats/labels.rs:37 | частично | вместо окна с ползунком лимита и кнопкой Premium показывается строка текста | M | платное |
-| Подсказки «нужен Premium» на месте | ui/boxes/show_or_premium_box.cpp:83, boxes/premium_preview_box.cpp:1256 | groups/speakers.rs:162, media/speech.rs:39, stories/post.rs:199 | частично | только текст, без перехода к оформлению | S | платное |
+| Страница Premium: функции, цены, подписка | settings/sections/settings_premium.cpp:273, 742, 1580 | premium/page.rs:310, premium/page.rs:187, premium/page.rs:237 | есть | звезда без частиц и бликов; функции, которых TDLib 1.8.61 не называет (запрет копирования, теги папок), не перечислены; оплата на настоящем аккаунте не проверялась | – | платное |
+| Показ функции Premium (карусель) | boxes/premium_preview_box.cpp:105, 1256 | premium/page.rs:376 | частично | листается стрелками, но вместо роликов телефона показан знак функции; нет отдельных показов стикеров и реакций (boxes/premium_preview_box.cpp:147) | S | платное |
+| Окна лимитов: каналы, закрепы, ссылки, папки, подпись, файл, аккаунты | boxes/premium_limits_box.cpp:535, 573, 666, 987, 1060, 1140 | premium/limits.rs:228, premium/limits.rs:194, premium/limits.rs:218 | частично | нет окна про число аккаунтов: предел остаётся пять для всех; большой файл проверяется при отправке, а не при выборе | S | платное |
+| Подсказки «нужен Premium» на месте | ui/boxes/show_or_premium_box.cpp:83, boxes/premium_preview_box.cpp:1256 | premium/page.rs:366 | есть | в расшифровке голосовых остаётся строка текста | – | платное |
 | Значок Premium у имён | info/profile/info_profile_badge.cpp:96 | kit/badges.rs:93 | есть | – | – | вид |
-| Эмодзи-статус: выбор и снятие | info/profile/info_profile_emoji_status_panel.cpp:40, window/window_main_menu.cpp:115 | people/status.rs:72, people/status.rs:109 | частично | нет срока действия (people/status.rs:115), полной панели эмодзи с поиском (только недавние и стандартные) | S | платное |
-| Подарочный код Premium: окно, активация, ссылка | boxes/gift_premium_box.cpp:882, 954, core/local_url_handlers.cpp:667 | telegram/events.rs:188 | нет | в чате только строка «Код на Telegram Premium»; `checkPremiumGiftCode` не вызывается | M | платное |
-| Розыгрыш: карточка в чате | history/view/media/history_view_giveaway.cpp:104 | telegram/events.rs:298, telegram/td/content.rs:683 | частично | текстом: нет оформления, каналов, стран, списка победителей (252) | S | платное |
-| Розыгрыш: «участвую ли я» | boxes/gift_premium_box.cpp:1123 | people/status.rs:16, people/status.rs:45 | есть | – | – | платное |
+| Эмодзи-статус: выбор и снятие | info/profile/info_profile_emoji_status_panel.cpp:40, window/window_main_menu.cpp:115 | stickers/status.rs:80, stickers/status.rs:168 | частично | статусы из коллекционных подарков не предлагаются (stickers/status.rs) | S | платное |
+| Подарочный код Premium: окно, активация, ссылка | boxes/gift_premium_box.cpp:882, 954, core/local_url_handlers.cpp:667 | premium/code.rs:229, premium/code.rs:168, telegram/deep.rs:245 | есть | нет фейерверка после активации; отправка ссылки через окно выбора чата; с Telegram не проверялось | – | платное |
+| Розыгрыш: карточка в чате | history/view/media/history_view_giveaway.cpp:104 | premium/giveaway.rs:426, premium/giveaway.rs:382 | есть | подарок и хлопушка картинкой, а не анимацией | – | платное |
+| Розыгрыш: «участвую ли я» | boxes/gift_premium_box.cpp:1123 | premium/giveaway.rs:316, premium/giveaway.rs:362 | есть | – | – | платное |
 | Расшифровка голосовых: бесплатные попытки и Premium | history/view/history_view_transcribe_button.cpp:411 | media/speech.rs:39, media/speech.rs:63 | есть | – | – | платное |
-| Перевод целого чата (полоса сверху) | history/view/history_view_translate_bar.cpp:1 | messages/translate.rs:49 | частично | переводятся отдельные сообщения из меню; полосы перевода всего чата нет | M | платное |
-| Ссылки на предложение Premium и подарок нескольким | core/local_url_handlers.cpp:1946, 1950 | — | нет | уходят в «открыть в браузере» (telegram/deep.rs:100) | S | платное |
+| Перевод целого чата (полоса сверху) | history/view/history_view_translate_bar.cpp:1 | messages/translate_chat.rs:157, messages/translate_chat.rs:235, messages/translate_chat.rs:294 | есть | каналы с автопереводом сами не переводятся, только по нажатию; в сообщении о скрытии нет кнопки «Отменить», полоса возвращается из меню чата; с Telegram не проверялось | – | платное |
+| Ссылки на предложение Premium и подарок нескольким | core/local_url_handlers.cpp:1946, 1950 | telegram/deep.rs:244 | частично | ссылка на подарок нескольким (premium_multigift) уходит в браузер: окна подарка нескольким нет | S | платное |
 
 ## Telegram Business
 

@@ -69,10 +69,8 @@ impl Rustgram {
                     known.permissions = u.permissions;
                 }
             }
-            Update::AccentColors(u) => crate::kit::theme::learn_accents(
-                u.colors.iter().map(|color| (color.id, color.built_in_accent_color_id)),
-            ),
-            Update::ProfileAccentColors(u) => crate::people::tints::learn(&u.colors),
+            Update::AccentColors(u) => crate::premium::colors::learn_names(&u),
+            Update::ProfileAccentColors(u) => crate::premium::colors::learn_profiles(&u),
             Update::ChatAccentColors(u) => {
                 crate::kit::theme::paint(u.chat_id, u.accent_color_id);
                 crate::people::tints::wear(u.chat_id, u.profile_accent_color_id);
@@ -85,8 +83,6 @@ impl Rustgram {
                 crate::people::tints::wear(user.id, user.profile_accent_color_id);
                 if user.id == self.me {
                     self.names = user.usernames.as_ref().map(crate::people::names::Names::read).unwrap_or_default();
-                    self.own_pattern = user.background_custom_emoji_id;
-                    self.own_backdrop = user.profile_background_custom_emoji_id;
                 }
                 if matches!(user.r#type, UserType::Deleted) {
                     crate::kit::theme::note_gone(user.id);

@@ -34,23 +34,41 @@ pub struct Boosts {
 }
 
 /// Something that a chat may have only from some level on: AskBoostReason
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Need {
     /// No advertisements in a channel
     Ads,
+    /// A colour or an icon, and the level for it
+    Color(i32),
+    Status,
+    Wallpaper,
+    /// Posts are translated for everybody
+    Translate,
 }
 
 impl Need {
-    /// The level, the title and the text of AskBoostBox
-    fn words(self, features: &types::ChatBoostFeatures) -> (String, String) {
-        let (level, title, text) = match self {
-            Self::Ads => (
-                features.min_sponsored_message_disable_boost_level,
-                "lng_boost_channel_title_cpm",
-                "lng_boost_channel_needs_level_cpm",
-            ),
+    fn level(self, features: &types::ChatBoostFeatures) -> i32 {
+        match self {
+            Self::Ads => features.min_sponsored_message_disable_boost_level,
+            Self::Color(level) => level,
+            Self::Status => features.min_emoji_status_boost_level,
+            Self::Wallpaper => features.min_custom_background_boost_level,
+            Self::Translate => features.min_automatic_translation_boost_level,
+        }
+    }
+
+    /// The title and the text of AskBoostBox, with the level
+    fn words(self, group: bool, features: &types::ChatBoostFeatures) -> (String, String) {
+        let (title, text) = match (self, group) {
+            (Self::Ads, _) => ("lng_boost_channel_title_cpm", "lng_boost_channel_needs_level_cpm"),
+            (Self::Color(_), _) => ("lng_boost_channel_title_color", "lng_boost_channel_needs_level_color"),
+            (Self::Status, true) => ("lng_boost_channel_title_status", "lng_boost_group_needs_level_status"),
+            (Self::Status, false) => ("lng_boost_channel_title_status", "lng_boost_channel_needs_level_status"),
+            (Self::Wallpaper, true) => ("lng_boost_channel_title_wallpaper", "lng_boost_group_needs_level_wallpaper"),
+            (Self::Wallpaper, false) => ("lng_boost_channel_title_wallpaper", "lng_boost_channel_needs_level_wallpaper"),
+            (Self::Translate, _) => ("lng_boost_channel_title_autotranslate", "lng_boost_channel_needs_level_autotranslate"),
         };
-        (t(title).into(), tn(text, level.into(), &[]))
+        (t(title).into(), tn(text, self.level(features).into(), &[]))
     }
 }
 
@@ -247,6 +265,46 @@ impl Rustgram {
         self.boost_open(Boosts { chat, need: Some(need), ..Boosts::default() }, window, cx);
     }
 
+    /// CheckBoostLevel: goes on if the chat has the level, or asks for boosts.
+    pub fn boost_gate(
+        &mut self,
+        chat: i64,
+        need: Need,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(client) = self.client() else {
+            return match need.level(&made_up()) <= self.boost_example(chat).level {
+                true => then(self, window, cx),
+                false => self.boost_need(chat, need, window, cx),
+            };
+        };
+        let (channel, was) = (self.is_channel(chat), self.manage().map(|manage| manage.chat));
+        cx.spawn_in(window, async move |this, cx| {
+            let status = functions::get_chat_boost_status(chat, client).await;
+            let features = functions::get_chat_boost_features(channel, client).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // The answer belongs to the page that has asked.
+                if this.manage().map(|manage| manage.chat) != was {
+                    return;
+                }
+                match (status, features) {
+                    (Ok(status), Ok(features)) => {
+                        let enums::ChatBoostStatus::ChatBoostStatus(status) = status;
+                        let enums::ChatBoostFeatures::ChatBoostFeatures(features) = features;
+                        match need.level(&features) <= status.level {
+                            true => then(this, window, cx),
+                            false => this.boost_need(chat, need, window, cx),
+                        }
+                    }
+                    (Err(error), _) | (_, Err(error)) => this.notify_user(explain(&error.message), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     fn boost_open(&mut self, mut boosts: Boosts, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_menu = None;
         let chat = boosts.chat;
@@ -441,7 +499,7 @@ impl Rustgram {
         let name = self.chat_name(boosts.chat);
         let (head, text) = match (boosts.need, &boosts.features) {
             (Some(need), Some(features)) => {
-                let (title, text) = need.words(features);
+                let (title, text) = need.words(group, features);
                 (title, format!("{text}\n\n{}", t(if group { "lng_boost_group_ask" } else { "lng_boost_channel_ask" })))
             }
             _ => boosts.words(status, &name, group),

@@ -595,6 +595,11 @@ pub fn big_button(id: &'static str, label: &str, busy: bool) -> Stateful<Div> {
 
 /// boxTitleClose
 pub fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
+    cross_of(serial, "boxTitleCloseFg", cx)
+}
+
+/// The same over a colour of its own
+pub fn cross_of(serial: u64, color: &'static str, cx: &mut Context<Rustgram>) -> Stateful<Div> {
     div()
         .id("star-cross")
         .absolute()
@@ -607,7 +612,7 @@ pub fn cross(serial: u64, cx: &mut Context<Rustgram>) -> Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(c("windowBgOver")))
-        .child(icon("box_button_close", c("boxTitleCloseFg"), pixels()))
+        .child(icon("box_button_close", c(color), pixels()))
         .on_click(cx.listener(move |this, _, window, cx| this.star_close(serial, window, cx)))
 }
 

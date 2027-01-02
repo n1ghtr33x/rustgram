@@ -254,10 +254,6 @@ pub struct Rustgram {
     pub folder_tags: bool,
     pub looks: Vec<crate::chats::wall::Look>,
     pub reaction_alerts: Option<tdlib_rs::types::ReactionNotificationSettings>,
-    /// The emoji behind the user's quotes, which a new colour must keep
-    pub own_pattern: i64,
-    /// The same for the profile
-    pub own_backdrop: i64,
     /// What the user has written down about contacts
     pub notes: HashMap<i64, String>,
     /// People whose birthday is today
@@ -593,8 +589,6 @@ impl Rustgram {
             entrance: None,
             birthdays: Vec::new(),
             notes: HashMap::new(),
-            own_pattern: 0,
-            own_backdrop: 0,
             link_bar: Default::default(),
             greeting: Default::default(),
             letters: Default::default(),

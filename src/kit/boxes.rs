@@ -38,7 +38,6 @@ pub enum Dialog {
     Erase { chat: i64, remove: bool, revoke: bool, choice: bool },
     Leave { chat: i64 },
     Calls(crate::calls::call_log::Log),
-    Color,
     /// What the middle button and a swipe do with a chat of the list
     QuickAction,
     /// Channels that can stand in the profile, once they are known
@@ -701,7 +700,7 @@ impl Rustgram {
                 self.ask_about_stickers(ask, window, cx);
                 return;
             }
-            Some(Dialog::Color | Dialog::OwnChannel(_) | Dialog::AttachedSets(_)) => return,
+            Some(Dialog::OwnChannel(_) | Dialog::AttachedSets(_)) => return,
             Some(Dialog::Task { field, .. } | Dialog::SetName { field, .. } | Dialog::Album { field, .. })
                 if field.read(cx).text().trim().is_empty() =>
             {
@@ -849,7 +848,7 @@ impl Rustgram {
             Dialog::When(_) | Dialog::Poll(_) | Dialog::Manage(_) | Dialog::Forward { .. } | Dialog::Topic { .. } => {}
             Dialog::Seen { .. } | Dialog::Export { .. } => {}
             Dialog::Status(_) | Dialog::Calls(_) => {}
-            Dialog::Color | Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
+            Dialog::OwnChannel(_) | Dialog::AttachedSets(_) | Dialog::NewStickers(_) => {}
             Dialog::Dates { .. } | Dialog::Sender { .. } => {}
             Dialog::Sure(sure) => self.do_sure(sure, window, cx),
             Dialog::Secret(ask) => self.do_secret(ask, window, cx),
@@ -1311,7 +1310,6 @@ impl Rustgram {
             Dialog::Status(statuses) => {
                 (t("lng_profile_bot_emoji_status_access"), self.status_box(statuses, scale, cx), "", "lightButtonFg")
             }
-            Dialog::Color => (t("lng_settings_theme_name_color"), self.color_box(cx), "", "lightButtonFg"),
             Dialog::OwnChannel(ids) => {
                 (t("lng_settings_channel_label"), self.own_channel_box(ids.as_deref(), cx), "", "lightButtonFg")
             }

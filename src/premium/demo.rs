@@ -19,6 +19,7 @@ impl Rustgram {
                 let about = crate::kit::lang::maybe(&format!("lng_premium_summary_about_{name}")).unwrap_or_default();
                 self.premium_needed(name, about.into(), cx)
             }
+            Some(("colors", chat)) => self.ask_colors(chat.parse().ok(), window, cx),
             Some(("limit", kind)) => {
                 use super::limits::Kind;
                 let kind = match kind {
@@ -35,6 +36,7 @@ impl Rustgram {
     }
 
     pub fn premium_demo(&mut self) {
+        super::colors::make_up();
         const CHAT: i64 = 9300;
         let mut chat = Chat::new(CHAT, ChatKind::Channel, "Призы каждый день");
         (chat.loaded, chat.complete, chat.start) = (true, true, 0);

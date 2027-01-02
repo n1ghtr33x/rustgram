@@ -434,7 +434,23 @@ pub fn userpic(id: i64) -> (Hsla, Hsla) {
     )
 }
 
+/// The first colour of those beyond the theme, for the day and for the night
+static EXACT: RwLock<BTreeMap<i32, [Hsla; 2]>> = RwLock::new(BTreeMap::new());
+
+pub fn learn_exact(colors: impl Iterator<Item = (i32, [Hsla; 2])>) {
+    *EXACT.write().unwrap() = colors.collect();
+}
+
+/// Whether the theme is one of the night. A test holds `Theme::is_dark` to this.
+pub fn night() -> bool {
+    c("windowBg").l < 0.5
+}
+
 pub fn peer_name(id: i64) -> Hsla {
+    let color = PAINTED.read().unwrap().get(&id).copied();
+    if let Some(sides) = color.and_then(|color| EXACT.read().unwrap().get(&color).copied()) {
+        return sides[night() as usize];
+    }
     c(&format!("historyPeer{}NameFg", peer_index(id)))
 }
 
