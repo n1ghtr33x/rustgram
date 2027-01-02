@@ -38,6 +38,38 @@ fn unquoted(text: &str) -> String {
     if cut.len() < text.len() { cut + "…" } else { cut }
 }
 
+/// Where a panic was, without the folders above: they are named after the user.
+/// Of a library its own folder stays, which tells its version.
+fn place(whole: &str) -> String {
+    let whole = whole.replace('/', r"\");
+    if let Some((_, rest)) = whole.split_once(r"\registry\src\") {
+        return rest.split_once('\\').map_or(rest, |(_, rest)| rest).into();
+    }
+    match rooted(&whole) {
+        Some(_) => whole.rsplit('\\').next().unwrap_or_default().into(),
+        None => whole,
+    }
+}
+
+/// Where a path begins that counts from a disk, another computer or a folder
+/// of the system, if there is one in the text
+fn rooted(text: &str) -> Option<usize> {
+    // One letter alone before the colon is a disk, and more of them are an address.
+    let disk = |(at, _): (usize, &str)| {
+        let mut before = text[..at].chars().rev();
+        let letter = before.next().is_some_and(|c| c.is_ascii_alphabetic());
+        (letter && !before.next().is_some_and(char::is_alphanumeric)).then(|| at - 1)
+    };
+    let disk = text.match_indices(":\\").chain(text.match_indices(":/")).filter_map(disk);
+    let far = ["\\\\", "\\Users\\", "/Users/"].iter().filter_map(|begins| text.find(begins));
+    disk.chain(far).min()
+}
+
+/// The words of a panic up to the first path: nobody knows where that one ends.
+fn pathless(words: &str) -> String {
+    rooted(words).map_or_else(|| words.into(), |at| format!("{}…", &words[..at]))
+}
+
 /// What the log of a run says about its end, if nobody has asked for that.
 fn broken(log: &str) -> Option<String> {
     let lines: Vec<&str> = log.lines().collect();
@@ -52,10 +84,10 @@ fn broken(log: &str) -> Option<String> {
         let Some((thread, rest)) = line.strip_prefix("thread '").and_then(|rest| rest.split_once('\'')) else { continue };
         if rest.ends_with(" has overflowed its stack") {
             found.push(unquoted(&format!("{thread}: has overflowed its stack")));
-        } else if let Some((_, place)) = rest.split_once(" panicked at ") {
+        } else if let Some((_, at_file)) = rest.split_once(" panicked at ") {
             let words = lines[at + 1..].iter().take_while(|line| !line.starts_with("note: ") && !line.is_empty());
             let words = words.copied().collect::<Vec<_>>().join("\n");
-            found.push(format!("{}: {} {}", unquoted(thread), unquoted(place), unquoted(&words)));
+            found.push(format!("{}: {} {}", unquoted(thread), unquoted(&place(at_file)), pathless(&unquoted(&words))));
         }
     }
     let last = found.split_off(found.len().saturating_sub(MOST));
@@ -171,6 +203,27 @@ mod tests {
             Some(format!("{first}called Result::unwrap() on an Err value: Error {{ code: 400, message: …")));
         assert_eq!(of("oops\nsecond line\n"), Some(format!("{first}oops…")));
         assert_eq!(of("секрет\n"), Some(format!("{first}…")));
+    }
+
+    #[test]
+    fn nothing_shown_says_whose_computer_it_is() {
+        let of = |place: &str, words: &str| broken(&format!("thread 'main' (1) panicked at {place}:\n{words}\n")).unwrap();
+        let library = r"gpui-0.3.0\src\window.rs:12:5: oops";
+        for folder in [r"C:\Users\Some Body\.cargo\registry\src\index.crates.io-19\", "D:/Some Body/.cargo/registry/src/index.crates.io-19/"] {
+            assert_eq!(of(&format!("{folder}gpui-0.3.0\\src\\window.rs:12:5"), "oops"), format!("main: {library}"));
+        }
+        assert_eq!(of(r"C:\Users\Somebody\.cargo\git\checkouts\a-1\src\b.rs:1:2", "oops"), "main: b.rs:1:2: oops");
+        assert_eq!(of(r"\\server\Somebody\b.rs:1:2", "oops"), "main: b.rs:1:2: oops");
+        assert_eq!(of(r"src\ui\mod.rs:7:9", "oops"), r"main: src\ui\mod.rs:7:9: oops");
+        // In the words as well
+        for path in [r"C:\Users\Somebody\a b.txt: no", "c:/Users/Somebody/a", r"\\server\Somebody\a", r"\\?\D:\Somebody", r"..\Users\Somebody\a"] {
+            let told = of("src\\a.rs:1:2", &format!("cannot open {path}"));
+            assert!(told.starts_with("main: src\\a.rs:1:2: cannot open ") && told.ends_with('…') && !told.contains("Some"), "{told}");
+        }
+        for plain in ["left: 1, right: 2 at std::fs", "https://a.example/b is no address"] {
+            assert_eq!(of("src\\a.rs:1:2", plain), format!("main: src\\a.rs:1:2: {plain}"));
+        }
+        assert_eq!(of(r"C:\Users\Серёжа\й:/b.rs:1:2", "oops"), "main: b.rs:1:2: oops");
     }
 
     #[test]
