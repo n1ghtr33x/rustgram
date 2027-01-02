@@ -20,6 +20,7 @@ use crate::{
     ui::{Rustgram, menu_item},
 };
 use gpui::{AnyElement, ClickEvent, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Render, Stateful, Window, div, prelude::*, px};
+use std::{collections::HashSet, sync::atomic::{AtomicU64, Ordering}};
 use tdlib_rs::{
     enums::{GiftCollection as OneCollection, GiftCollections, ReceivedGifts},
     functions, types,
@@ -77,6 +78,11 @@ pub struct Shelf {
     loading: bool,
     /// Nothing was asked for yet.
     fresh: bool,
+    /// Another number for every question about the gifts and for every one
+    /// about the collections, so that a late answer to an older one changes
+    /// nothing
+    asked: u64,
+    lists: u64,
     filter: Filter,
     /// The open collection, or zero for all the gifts
     pub open: i32,
@@ -94,11 +100,54 @@ impl Shelf {
             total: 0,
             loading: false,
             fresh: true,
+            asked: 0,
+            lists: number(),
             filter: Filter::default(),
             open: 0,
             collections: Vec::new(),
             told: None,
         }
+    }
+}
+
+/// No two questions have the same one, also those of a shelf that is gone.
+fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+impl Shelf {
+    /// The next gifts are asked for: the number of that question, and from
+    /// where. Nothing while an answer is on its way, or when all are here.
+    fn ask(&mut self) -> Option<(u64, String)> {
+        if self.loading || !self.fresh && self.next.is_empty() {
+            return None;
+        }
+        (self.loading, self.fresh, self.asked) = (true, false, number());
+        Some((self.asked, self.next.clone()))
+    }
+
+    /// All of it is asked for once more; what is on its way is not wanted.
+    fn again(&mut self) {
+        self.gifts.clear();
+        self.next.clear();
+        (self.loading, self.fresh, self.asked) = (false, true, 0);
+    }
+
+    /// An answer. Returns the gifts that are new, or nothing when it belongs
+    /// to another question.
+    fn take(&mut self, asked: u64, found: types::ReceivedGifts) -> Option<&[types::ReceivedGift]> {
+        if asked != self.asked {
+            return None;
+        }
+        self.loading = false;
+        (self.next, self.total) = (found.next_offset, found.total_count);
+        self.told = (self.peer < 0).then_some(found.are_notifications_enabled);
+        let known: HashSet<_> = self.gifts.iter().map(|gift| gift.received_gift_id.clone()).collect();
+        let had = self.gifts.len();
+        let is_new = |gift: &types::ReceivedGift| gift.received_gift_id.is_empty() || !known.contains(&gift.received_gift_id);
+        self.gifts.extend(found.gifts.into_iter().filter(is_new));
+        Some(&self.gifts[had..])
     }
 }
 
@@ -176,11 +225,12 @@ impl Rustgram {
             }
             return;
         };
+        let lists = self.gifts.shelf.as_ref().map(|shelf| shelf.lists);
         cx.spawn(async move |this, cx| {
             let found = functions::get_gift_collections(sender(peer, peer > 0), client).await;
             let Ok(GiftCollections::GiftCollections(found)) = found else { return };
             let _ = this.update(cx, |this, cx| {
-                if let Some(shelf) = this.gifts.shelf.as_mut().filter(|shelf| shelf.peer == peer) {
+                if let Some(shelf) = this.gifts.shelf.as_mut().filter(|shelf| Some(shelf.lists) == lists) {
                     shelf.collections = found.collections;
                     cx.notify();
                 }
@@ -198,46 +248,31 @@ impl Rustgram {
         }
         let client = self.client();
         let Some(shelf) = &mut self.gifts.shelf else { return true };
-        if shelf.loading || !shelf.fresh && shelf.next.is_empty() {
-            return true;
-        }
+        let Some((asked, from)) = shelf.ask() else { return true };
+        let (filter, open) = (shelf.filter, shelf.open);
         let Some(client) = client else {
-            let (filter, open) = (shelf.filter, shelf.open);
             let all = self.gifts.demo.of(peer);
             shelf.gifts = all.into_iter().filter(|gift| filter.shows(gift) && (open == 0 || gift.collection_ids.contains(&open))).collect();
             shelf.gifts.sort_by_key(|gift| !gift.is_pinned);
-            shelf.fresh = false;
+            shelf.loading = false;
             return true;
         };
-        (shelf.loading, shelf.fresh) = (true, false);
-        let (filter, open, from) = (shelf.filter, shelf.open, shelf.next.clone());
         cx.spawn(async move |this, cx| {
-            let found = received(peer, open, filter, from.clone(), 50, client).await;
+            let found = received(peer, open, filter, from, 50, client).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(shelf) = &mut this.gifts.shelf else { return };
-                // Somebody else's gifts are shown by now, or others of these.
-                if (shelf.peer, shelf.open, shelf.filter, &shelf.next) != (peer, open, filter, &from) {
-                    return;
-                }
-                shelf.loading = false;
+                // Somebody else's gifts are shown by now, or others of these,
+                // or the same ones were asked for once more.
+                let Some(shelf) = this.gifts.shelf.as_mut().filter(|shelf| shelf.asked == asked) else { return };
                 match found {
                     Ok(found) => {
-                        (shelf.next, shelf.total) = (found.next_offset, found.total_count);
-                        shelf.told = (peer < 0).then_some(found.are_notifications_enabled);
-                        let known: std::collections::HashSet<_> =
-                            shelf.gifts.iter().map(|gift| gift.received_gift_id.clone()).collect();
-                        let new = found.gifts.into_iter().filter(|gift| {
-                            gift.received_gift_id.is_empty() || !known.contains(&gift.received_gift_id)
-                        });
-                        let new: Vec<_> = new.collect();
-                        for sticker in new.iter().flat_map(|gift| stickers(&gift.gift)) {
+                        let new = shelf.take(asked, found).unwrap_or_default();
+                        let pictures: Vec<_> = new.iter().flat_map(|gift| stickers(&gift.gift)).cloned().collect();
+                        for sticker in &pictures {
                             this.gift_fetch(sticker, cx);
-                        }
-                        if let Some(shelf) = &mut this.gifts.shelf {
-                            shelf.gifts.extend(new);
                         }
                     }
                     Err(error) => {
+                        shelf.loading = false;
                         shelf.next.clear();
                         this.notify_user(tf("own_did_not_work", &[("reason", &error.message)]), cx);
                     }
@@ -252,9 +287,7 @@ impl Rustgram {
     /// The same gifts once more: another filter, or something has changed.
     pub(super) fn gift_shelf_again(&mut self, cx: &mut Context<Self>) {
         if let Some(shelf) = &mut self.gifts.shelf {
-            shelf.gifts.clear();
-            shelf.next.clear();
-            (shelf.loading, shelf.fresh) = (false, true);
+            shelf.again();
         }
         self.gift_load(cx);
         cx.notify();
@@ -677,6 +710,38 @@ mod tests {
             let filter = Filter::default().turned(at);
             assert!(filter.skip[..4].contains(&false) && filter.skip[4..].contains(&false));
         }
+    }
+
+    #[test]
+    fn a_late_answer_does_not_fill_the_shelf_twice() {
+        let found = |ids: &[&str], next: &str| types::ReceivedGifts {
+            total_count: 9,
+            gifts: ids
+                .iter()
+                .map(|id| {
+                    let gift = tdlib_rs::enums::SentGift::Upgraded(types::SentGiftUpgraded { gift: super::super::demo::unique(7) });
+                    types::ReceivedGift { received_gift_id: id.to_string(), ..super::super::view::bare(gift) }
+                })
+                .collect(),
+            are_notifications_enabled: false,
+            next_offset: next.into(),
+        };
+        let mut shelf = Shelf::new(5);
+        let (first, from) = shelf.ask().unwrap();
+        assert_eq!((from.as_str(), shelf.ask()), ("", None));
+        // Something has changed, and the same is asked for once more.
+        shelf.again();
+        let (second, _) = shelf.ask().unwrap();
+        assert!(shelf.take(first, found(&["old", ""], "x")).is_none());
+        assert!(shelf.gifts.is_empty() && shelf.ask().is_none());
+        assert_eq!(shelf.take(second, found(&["a", ""], "y")).map(<[_]>::len), Some(2));
+        // The next part, and one that was there already
+        let (third, from) = shelf.ask().unwrap();
+        assert_eq!(from, "y");
+        assert_eq!(shelf.take(third, found(&["a", "b"], "")).map(<[_]>::len), Some(1));
+        assert_eq!(shelf.ask(), None);
+        // The shelf of somebody else has other numbers.
+        assert!(Shelf::new(5).ask().unwrap().0 > third);
     }
 
     #[test]
